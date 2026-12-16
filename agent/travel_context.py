@@ -60,3 +60,42 @@ def reconcile(result, query, previous):
                                        categories=['dining'],request_evidence=[food.group()]))
         result.intent='multi_mix'
 
+
+
+def align_tasks(result, query):
+    """Keep independently requested services and reconcile the label after scope filtering."""
+    if result.intent == 'invalid' or not result.tasks:
+        return
+    # Recover a missing point of reference only when both the user and query
+    # contain it verbatim. Never manufacture an entity from a retrieved example.
+    if not result.entities:
+        match = re.match(r'^(?:我想在|请问|我在|想在|在|去)?([\u4e00-\u9fffA-Za-z0-9·]{2,16}?)(?:附近|周边|一带)',query.strip())
+        if match:
+            anchor = match[1]
+            if anchor not in ('这里','那边','那里','这边','酒店','景点','景区','住处','这家','那家') and any(
+                    anchor in task.query_zh for task in result.tasks):
+                result.entities = [anchor]
+                result.entity_evidence[anchor] = anchor
+    quote = result.constraint_evidence.get('start_location','')
+    if (result.constraints.start_location and re.search(r'附近|周边|一带|near\b|around\b',query,re.I)
+            and not re.search(r'出发|起点|我在|从|start|from|i.m at',query+' '+quote,re.I)):
+        result.constraints.start_location = None
+        result.constraint_evidence.pop('start_location',None)
+    for task in result.tasks:
+        if task.type in ('itinerary','attraction') and re.search(
+                r'怎么逛|怎么玩|附近|周边|走走|漫步|散步|路线|行程|city\s*walk|explore|around|walk',query,re.I):
+            task.categories = list(dict.fromkeys(['guides','attractions'] + task.categories))[:5]
+    types = {t.type for t in result.tasks}
+    services = types.intersection({'hotel','dining'})
+    if services and (len(services)>1 or types.intersection({'itinerary','attraction','fact','culture'})):
+        if result.intent!='multi_mix':
+            result.reason = '已提取多项独立服务需求，按实际交付分类。'
+            result.intent='multi_mix'
+    elif (len(result.tasks)==1 and types=={'fact'} and result.intent=='multi_mix'
+          and not re.search(r'推荐|安排|规划|帮我找|recommend|suggest|plan\b',query,re.I)):
+        result.intent='fact'
+        result.reason='同一事实查询可包含多个属性，不拆成独立推荐服务。'
+    elif len(result.tasks)==1 and result.intent=='multi_mix' and result.out_of_scope_requests:
+        t=result.tasks[0]
+        result.intent = 'fact' if t.type in ('fact','culture','transport') else 'doc_guide'
+        result.reason = '仅按范围内剩余的一项请求分类。'

@@ -6,7 +6,7 @@ from pydantic import Field, model_validator
 from core.schemas import StrictModel
 from core.answer_schemas import ReasonCode
 from core.retrieval_context import task_specs
-from tools.route_context import area_links
+from tools.route_context import area_links, recommendation_links
 from core.llm_client import ServiceError
 from core.timing import current_metrics
 from .answer_guard import AnswerGuard, GuardOutcome
@@ -112,14 +112,31 @@ class EvidenceGate(AnswerGuard):
                                  'metadata': [c.metadata for c in s.citations],
                                  'candidate_task_ids': list(dict.fromkeys(b.task_id for b in s.bindings))} for s in clean],
                    'stage': 'pre_retrieval' if pre_retrieval else 'post_retrieval', 'evidence_origin': evidence_origin}
+        links = recommendation_links(specs,plan.entities,clean) if plan else {}
+        if links:
+            context['relationship_hints'] = links
+            context['evidence'].sort(key=lambda row: row['id'] not in links)
+            debug['relationship_candidates'] = list(links)
         if plan and plan.constraints.duration_days:
             links = area_links(clean)
             if links:
                 context['area_links'] = links
         try:
-            decision = await self.llm.structured('evidence_audit', [
-                {'role': 'system', 'content': prompt_text('evidence_audit_system.md')},
-                {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}], EvidenceDecision)
+            async def assess():
+                return await self.llm.structured('evidence_audit', [
+                    {'role': 'system', 'content': prompt_text('evidence_audit_system.md')},
+                    {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}], EvidenceDecision)
+            decision = await assess()
+            hints = context.get('relationship_hints',{})
+            if (hints and intent.intent=='doc_guide' and decision.decision=='deny'
+                    and decision.reason_code in ('retrieval_irrelevant','insufficient_evidence')
+                    and (not metrics or metrics.remaining()>12)):
+                debug['first_denial'] = decision.reason_code
+                context['evidence'] = [row for row in context['evidence'] if row['id'] in hints]
+                context['scope_check'] = '仅核验这些地点关系能否支持原始建议。不能推断路程，若不支持或缺少明确要求仍拒绝。'
+                decision = await assess()
+                if decision.decision=='allow' and any(not set(ids)<=set(hints) for ids in decision.supported_tasks.values()):
+                    return GuardOutcome('refuse','unsupported_information',debug=debug)
         except ServiceError as error:
             if error.code != 'llm_schema_invalid':raise
             return GuardOutcome('refuse', 'unsupported_information', debug={**debug, 'invalid_audit_json': True})

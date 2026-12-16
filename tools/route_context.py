@@ -42,3 +42,27 @@ def area_links(sources):
             for a in areas('\n'.join(s.content for s in guides))
             if any(a in areas(s.content) for s in meals)]
 
+
+
+def recommendation_links(specs, entities, sources):
+    """Surface direct relationships for open suggestions, never infer distances."""
+    import re
+    if len(specs)!=1 or specs[0].type not in ('itinerary','attraction'):
+        return {}
+    task = specs[0]
+    links = {}
+    for place in entities:
+        if len(place)<2 or place in ('上海','上海市','中国'):
+            continue
+        for source in sources:
+            if not any(b.task_id==task.id for b in source.bindings):
+                continue
+            body = source.content.split('来源：')[0]
+            for line in body.splitlines():
+                if place not in line:
+                    continue
+                if '→' in line:
+                    links[source.id] = '同线路点位，不能推断距离'
+                elif re.search(r'毗邻|紧邻|相邻|旁边|对面|附近|步行可达|周边',line):
+                    links[source.id] = '文中含位置关系，请核实对象'
+    return links

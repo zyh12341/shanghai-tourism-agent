@@ -27,7 +27,7 @@ class FinalAnswerService:
 
     def audit(self,request,intent,plan,sources,result,debug):
         record={'time_utc':datetime.now(timezone.utc).isoformat(),'query_sha256':hashlib.sha256(request.query.encode()).hexdigest(),
-                'status':result.status,'reason_code':result.reason_code,'answer_language':result.answer_language,
+                'intent':intent.intent,'task_types':[t.type for t in task_specs(plan)],'status':result.status,'reason_code':result.reason_code,'answer_language':result.answer_language,
                 'task_ids':[t.id for t in task_specs(plan)],'source_provenance':[{'id':s.id,'content_sha256':hashlib.sha256(s.content.encode()).hexdigest(),
                     'bindings':[b.model_dump() for b in s.bindings],'citations':[c.model_dump() for c in s.citations]} for s in sources],
                 'mode':self.s.mode,'evidence_origin':self.origin,

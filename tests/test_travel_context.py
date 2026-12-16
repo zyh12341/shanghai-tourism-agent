@@ -62,3 +62,78 @@ def test_search_hints_cached_and_no_chat_sent():
         assert await web.search('徐汇') == await web.search('徐汇') == {'徐家汇源':'www.shanghai.gov.cn'}
     asyncio.run(run())
     assert len(client.calls)==1 and FIRST not in client.calls[0]['input']
+
+
+def test_reference_place_is_not_a_departure_and_services_define_label():
+    from agent.travel_context import align_tasks
+    result=ParsedIntent(intent='doc_guide',confidence=.9,reason='test',input_language='zh',output_language='zh',
+                        constraints={'start_location':'地标甲'},constraint_evidence={'start_location':'地标甲附近'},
+                        tasks=[IntentTask(type='attraction',query_zh='地标甲周边逛逛',categories=['attractions'],request_evidence=['地标甲附近']),
+                               IntentTask(type='dining',query_zh='地标甲附近餐厅',categories=['dining'],request_evidence=['找吃的'])])
+    align_tasks(result,'地标甲附近怎么逛，再找吃的')
+    assert result.intent=='multi_mix' and result.constraints.start_location is None
+    assert set(result.tasks[0].categories)=={'guides','attractions'}
+    result.constraints.start_location='地标甲'
+    align_tasks(result,'从地标甲出发，附近怎么逛，再找吃的')
+    assert result.constraints.start_location=='地标甲'
+
+
+def test_route_evidence_requires_a_real_anchor():
+    from tools.route_context import recommendation_links
+    task=Obj(type='attraction',id='task_1')
+    rows=[Obj(id=f'S{i}',content=content,bindings=[Obj(task_id='task_1')]) for i,content in enumerate([
+        '景点乙毗邻地标甲','地标甲→景点丙','同区景点丁','地标甲｜仅有标题','地标戊→景点己'])]
+    assert set(recommendation_links([task],['地标甲'],rows))=={'S0','S1'}
+    task.type='fact'
+    assert not recommendation_links([task],['地标甲'],rows)
+
+
+def test_one_fact_with_multiple_attributes():
+    from agent.travel_context import align_tasks
+    q='上海博物馆几点开放，需要预约吗'
+    plan=ParsedIntent(intent='multi_mix',confidence=.9,reason='test',input_language='zh',output_language='zh',
+                      tasks=[IntentTask(type='fact',query_zh='上海博物馆开放时间及预约要求',
+                                        categories=['attractions'],request_evidence=['上海博物馆几点开放','需要预约吗'])])
+    align_tasks(plan,q)
+    assert plan.intent=='fact'
+    plan.intent='multi_mix'
+    align_tasks(plan,q+'，再推荐附近酒店')
+    assert plan.intent=='multi_mix'
+
+
+def test_missing_nearby_entity_requires_query_overlap():
+    from agent.travel_context import align_tasks
+    plan=ParsedIntent(intent='doc_guide',confidence=.9,reason='test',input_language='zh',output_language='zh',
+                      tasks=[IntentTask(type='attraction',query_zh='地标乙周边游览推荐',
+                                        categories=['attractions'],request_evidence=['地标乙附近该怎么逛'])])
+    align_tasks(plan,'地标丙附近该怎么逛')
+    assert not plan.entities
+    align_tasks(plan,'地标乙附近该怎么逛')
+    assert plan.entity_evidence=={'地标乙':'地标乙'} and plan.entities==['地标乙']
+
+
+def test_recheck_only_accepts_directly_bound_sources():
+    import json
+    from agent.evidence_gate import EvidenceGate, EvidenceDecision
+    from core.schemas import Citation, Evidence, EvidenceBinding, ChatRequest, IntentResult
+    q='地标甲附近怎么逛'
+    parsed=ParsedIntent(intent='doc_guide',confidence=.9,reason='fixture',input_language='zh',output_language='zh',
+                        entities=['地标甲'],tasks=[IntentTask(type='itinerary',query_zh=q,categories=['guides'],request_evidence=[q])])
+    intent,plan=parsed.legacy('llm_only')
+    records=[Evidence(id=f'S{i}',content=text,citations=[Citation(dataset_id='g',document='guide')],
+                     bindings=[EvidenceBinding(task_id='task_1',category='guides',query_zh=q,dataset_id='g')])
+             for i,text in enumerate(['地标甲→景点乙','其他景点'],1)]
+    class Judge:
+        def __init__(self,sid):
+            self.calls=0
+            self.sid=sid
+        async def structured(self,role,messages,schema):
+            self.calls+=1
+            if self.calls==1:
+                return EvidenceDecision(decision='deny',reason_code='insufficient_evidence')
+            assert [v['id'] for v in json.loads(messages[-1]['content'])['evidence']]==['S1']
+            return EvidenceDecision(decision='allow',supported_tasks={'task_1':[self.sid]})
+    for sid,expected in [('S1','proceed'),('S2','refuse')]:
+        judge=Judge(sid)
+        outcome=asyncio.run(EvidenceGate(Settings(),judge).evaluate(ChatRequest(query=q),intent,plan,records,[],[]))
+        assert judge.calls==2 and outcome.decision==expected
