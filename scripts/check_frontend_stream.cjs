@@ -51,15 +51,13 @@ async function main(){
     if(await evaluate("document.querySelector('#progress')?.dataset.en==='Completed'")) break;
     await delay(50);
    }
-   await evaluate("document.querySelector('#sources summary').click()");
-   assert.ok(await evaluate("document.querySelector('#sources details').open"));
+   assert.ok(await evaluate("!document.querySelector('details') && !document.querySelector('#answer').textContent.includes('[S')"));
    if(i===0) assert.ok(await evaluate("document.querySelector('#answer').textContent.includes('复兴岛')"));
-   assert.ok(await evaluate("document.querySelector('#sources a')?.href.startsWith('https://www.shanghai.gov.cn/')"));
   }
   assert.ok(await evaluate("document.querySelectorAll('.turn').length===2 && document.querySelector('#answer').textContent.includes('8 km')"));
   await evaluate("document.querySelector('#reset').click()");
   assert.ok(await evaluate("!document.querySelector('.turn')"));
-  console.log('Demo desktop/mobile, two turns, English, citations and reset passed');
+  console.log('Demo desktop/mobile, two turns, English, hidden citations and reset passed');
   await send('Browser.close').catch(()=>{});
   return;
  }
@@ -71,7 +69,7 @@ async function main(){
  await evaluate("if(document.documentElement.lang!=='en')document.getElementById('locale').click();document.getElementById('send').click(); true");
  const start=performance.now(),samples=[];let aborted=false;
  for(let n=0;n<1000;n++){
-  const state=await evaluate("({length:document.getElementById('answer').textContent.length,progress:document.getElementById('progress').textContent,completion:document.getElementById('completion').textContent,sources:document.getElementById('sources').children.length,answer:document.getElementById('answer').textContent})");
+  const state=await evaluate("({length:document.getElementById('answer').textContent.length,progress:document.getElementById('progress').textContent,completion:document.getElementById('completion').textContent,sources:document.querySelectorAll('details').length,answer:document.getElementById('answer').textContent})");
   samples.push({at:(performance.now()-start)/1000,...state});
   if(abortAfterFirst&&!aborted&&state.length>0&&!state.progress.includes('Completed')){await evaluate("document.getElementById('stop').click(); true");aborted=true;}
   if(state.progress.includes('Completed')||state.completion.includes('Incomplete')||state.progress.includes('failed'))break;
@@ -82,7 +80,7 @@ async function main(){
  const record={browser:'isolated_headless_chrome',real_llm:true,real_dify:false,knowledge:'fictional_fixture',intent_parser:'fixed_fixture_for_ui_isolation',samples,
   completed:final.progress.includes('Completed'),visible_before_complete:earlier.length>0,
   no_internal_task_markers:!final.answer.includes('task_'),source_cards:final.sources,
-  source_cards_deduplicated:final.sources===3,final_answer:final.answer};
+  sources_hidden:final.sources===0,final_answer:final.answer};
  record.client_aborted=aborted;record.partial_preserved=final.length>0;record.incomplete_notice=final.completion.includes('Incomplete');
  const suffix=abortAfterFirst?'_INTERRUPTED':'';
  fs.writeFileSync(path.join(folder,'FRONTEND_STREAM_CHECK'+suffix+'.json'),JSON.stringify(record,null,2),'utf8');

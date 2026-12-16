@@ -1,6 +1,6 @@
 # 上海漫游 · Shanghai Tourism Agent
 
-面向中英文游客的上海文旅问答与行程规划课程项目。用自然语言描述天数、预算、同行人和偏好，助手将独立需求拆为中文检索任务，按证据生成带来源的回答。支持中英文混合提问、连续追问、流式输出和中断。
+面向中英文游客的上海文旅问答与行程规划课程项目。用自然语言描述天数、预算、同行人和偏好，助手将独立需求拆为中文检索任务，按证据筛选并生成旅行建议。支持中英文混合提问、连续追问、流式输出和中断。
 
 ![桌面端首页](docs/home.png)
 
@@ -29,7 +29,7 @@ python -m pip install -r requirements.txt
 APP_MODE=demo python -m uvicorn main:app --host 127.0.0.1 --port 8001
 ```
 
-打开 [聊天页](http://127.0.0.1:8001/)。右上角切换中文或 English，回答可跟随提问或指定语言。点击路线填入问题，按 Enter 发送，Shift+Enter 换行。展开回答下方的来源可查看节选和原文链接。用 Ctrl+C 停止服务。端口占用时可改用 `python -m uvicorn main:app --port 8027`。
+打开 [聊天页](http://127.0.0.1:8001/)。右上角切换中文或 English，回答可跟随提问或指定语言。点击路线填入问题，按 Enter 发送，Shift+Enter 换行。访客页面和复制内容只展示正文。证据编号用于后台核验。用 Ctrl+C 停止服务。端口占用时可改用 `python -m uvicorn main:app --port 8027`。
 
 ## 三种展示方式
 
@@ -39,7 +39,7 @@ APP_MODE=demo python -m uvicorn main:app --host 127.0.0.1 --port 8001
 | 真实 AI 小样 | APP_MODE=live，SAMPLE_ROUTES=true | 本地三条节选，真实模型解析、审核和生成。Windows 可双击 scripts/sample_ai.bat |
 | 正式知识库 | APP_MODE=live，SAMPLE_ROUTES=false | 通过 Dify 检索真实文档，需配置模型、知识库密钥和各库 ID。Windows 双击 scripts/start_windows.bat |
 
-另有 APP_MODE=mock 供协议测试。离线演示不提供任意问题推理。小样模式使用关键词筛选，资料只覆盖部分路线和景点，缺失的酒店、餐饮、实时票价等不能保证回答。三条节选来自组内 2026-12-09 路线资料，原始出处随引用返回，游玩建议仅供参考。
+另有 APP_MODE=mock 供协议测试。离线演示不提供任意问题推理。小样模式使用关键词筛选，资料只覆盖部分路线和景点，缺失的酒店、餐饮、实时票价等不能保证回答。三条节选来自组内 2026-12-09 路线资料，原始出处保留在开发接口中，游玩建议仅供参考。
 
 ## 配置真实模型
 
@@ -63,7 +63,7 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 | 意图与需求解析 | agent/rag_intent_parser.py、intent_rag/ | 161 条机器复核案例，四分类、约束保留、独立任务拆分及中文查询 |
 | 多类检索 | tools/dify_rag_tool.py、agent/sample.py | 景点、攻略、住宿、餐饮、交通、非遗的证据归属与去重 |
 | 回答生成 | agent/evidence_gate.py、agent/streaming_answer.py、prompts/ | 证据不足时拒答或澄清，保留引用，中断时标注未完成 |
-| 会话与展示 | main.py、core/sessions.py、static/ | 浏览器多轮聊天、来源展开、复制、取消和重置 |
+| 会话与展示 | main.py、core/sessions.py、static/ | 浏览器多轮聊天、逐日排版、复制、取消和重置 |
 
 例如“上海三天，带娃别太赶”属于单项攻略需求。加上“另外推荐一家酒店”后，应为住宿建立独立任务。案例检索只辅助理解问题，旅游事实来自资料检索。项目不处理酒店交易或实时导航。机器复核案例不作为人工测试金标准。
 
@@ -75,7 +75,7 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 {"query":"杨浦区两日游路线怎么安排？","session_id":"demo-1","user_id":"visitor-1","output_language":"zh"}
 ```
 
-省略 output_language 自动跟随问题。流式客户端按 status、sources、paragraph 或 delta、final 更新，忽略标记 alias_of=paragraph 的重复 delta。遇到 interrupted 或 error 保留已显示部分。会话仅保存在进程内，最多保留 12 条消息，空闲 30 分钟过期。默认仅在本机演示。
+省略 output_language 自动跟随问题。网页使用 POST /api/chat/stream?reader=true，仅呈现正文。默认接口仍返回引用供开发核验。组合行程支持按攻略地点补查餐饮，地名匹配不代表已核实步行距离或实时路况。流式客户端按 status、sources、paragraph 或 delta、final 更新，忽略标记 alias_of=paragraph 的重复 delta。遇到 interrupted 或 error 保留已显示部分。会话仅保存在进程内，最多保留 12 条消息，空闲 30 分钟过期。默认仅在本机演示。
 
 ```sh
 python -m pip install -r requirements-dev.txt

@@ -5,6 +5,7 @@ import hashlib
 import re
 from urllib.parse import quote
 import httpx
+from .route_context import route_focus, matches_area
 from core.llm_client import ServiceError
 from core.schemas import Evidence, Citation, EvidenceBinding
 from core.retrieval_context import task_specs
@@ -105,6 +106,33 @@ class DifyRetriever:
             elif isinstance(g,BaseException): raise g
             else: good.append(g)
         if not good: raise ServiceError('dify_all_retrievals_failed')
+        # Preserve original task bindings. A place match is a candidate, not proof of distance.
+        focus = route_focus(plan, good)
+        dining = self.s.datasets.get('dining')
+        bindings = [b for group in routes.values() for b in group if b['category']=='dining']
+        if focus and dining and len(bindings)==1:
+            local_groups = []
+            nearby = await asyncio.gather(*(self.one(
+                f'上海 {stop} 附近餐厅 美食 地址', dining, bindings) for stop in focus),
+                return_exceptions=True)
+            for name, group in zip(focus, nearby):
+                if isinstance(group, ServiceError):
+                    warnings.append('nearby_dining_unavailable')
+                elif isinstance(group, BaseException):
+                    raise group
+                else:
+                    hits = [s for s in group if '地址' in s.content and
+                            re.search('餐厅|餐饮|菜系|人均', s.content)]
+                    if hits:
+                        linked = [s for s in hits if matches_area(s.content,name)]
+                        if linked:
+                            local_groups.append(linked[:2])
+            if len(local_groups) >= plan.constraints.duration_days:
+                # Keep the original free-text results for constrained searches.
+                if not (plan.constraints.budget or plan.constraints.preferences or plan.constraints.additional):
+                    good = [g for g in good if not g or not g[0].bindings or
+                            any(b.category != 'dining' for b in g[0].bindings)]
+            good.extend(local_groups)
         sources=deduplicate(good)
         if sum(len(g) for g in good)>len(sources): warnings.append('retrieval_deduplicated_or_limited_to_20')
         return sources, sorted(set(warnings))

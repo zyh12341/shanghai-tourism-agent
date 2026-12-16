@@ -39,3 +39,4 @@ nav button{transition:transform .15s,box-shadow .15s}
 @media(max-width:370px){header strong{font-size:14px}header span{display:none}label{display:none}}
 @media(max-height:680px){footer{position:static}}
 @media(max-width:760px){nav button{display:grid;grid-template-columns:38% 1fr;align-items:center}nav i{margin:0;font-size:11px;letter-spacing:.5px}}
+article .day,article .tip{font:inherit;font-weight:700;letter-spacing:0;color:#10605b}article .day{font-size:1.16em}article .tip{color:#a13d27}

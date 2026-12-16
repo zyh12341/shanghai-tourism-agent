@@ -7,3 +7,6 @@ allow：全部原文明示任务在计划且有充分证据，supported_tasks精
 deny：仅一个简短reason_code，supported_tasks={}，不再写解释。reason_code选out_of_scope/intent_conflict/retrieval_irrelevant/insufficient_evidence/conflicting_evidence/unsupported_information。
 clarify：仅当用户指代/需求本身不明，按output_language给简短澄清；不能把资料缺失当用户问题不清。pre_retrieval仅检查范围/解析/澄清；错误invalid标签返回intent_conflict。
 仅输出紧凑Schema JSON。不要返回完整答案或大段原文。
+组合行程允许基于不同路线重新编排。针对每日吃住游，在支持任务的候选中优先保留可互相匹配的景点、不同街区餐厅和有街道门牌的酒店，允许连住。无需列尽同类店。不要把单独的酒店简介当作有具体地址的证据。
+行程、每天住宿、景点附近餐饮三个独立需求合计属于multi_mix，每类一个任务即可，天数由constraints.duration_days统一表达。用户未指定景点时，可挑选能与具体餐厅地名匹配的景点来规划，不要求原文已经把三类内容写在一起。仅当分类、约束或拆分确有冲突时用intent_conflict，地点关联证据不足用insufficient_evidence。
+area_links仅是地名重合的线索，请核对餐厅名称或地址和行程地点的联系，尽量保留足够天数的不同地点组合。

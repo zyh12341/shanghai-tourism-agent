@@ -110,22 +110,19 @@ $('query').onkeydown = e => {
     form.requestSubmit();
   }
 };
-function sources(node, items) {
+// Rebuild from accumulated text so a marker split between SSE chunks never flashes.
+function renderAnswer(node, raw) {
+  const prose = raw.replace(/[ \t]*[\[【]\s*S\d+\s*[\]】]/gi,'')
+    .replace(/[\[【]\s*(?:S\d*)?$/i,'');
   node.replaceChildren();
-  for (const item of items) {
-    const details = add(node,'details');
-    const refs = item.citations || [];
-    add(details,'summary','[' + item.id + '] ' + (refs[0]?.document || t('资料','Source')));
-    add(details,'p',item.content);
-    for (const ref of refs) {
-      try {
-        const url = new URL(ref.url);
-        if (!['http:', 'https:'].includes(url.protocol)) continue;
-        const a = add(details,'a'); label(a,'查看原文 ↗ ','View source ↗ ');
-        a.href = url.href;
-        a.rel = 'noopener noreferrer';
-        a.target = '_blank';
-      } catch { /* Citation without a public URL. */ }
+  for (const [i,line] of prose.split('\n').entries()) {
+    if (i) node.append('\n');
+    if (/^(第\s*\d+\s*天|Day\s+\d+\b)/i.test(line)) {
+      add(node,'b',line,'day');
+    } else {
+      const prefix = line.match(/^(?:吃|用餐|住|住宿|Food|Eat|Stay)[:：]/i);
+      if (prefix) add(node,'b',prefix[0],'tip');
+      node.append(line.slice(prefix?.[0].length || 0));
     }
   }
 }
@@ -155,34 +152,33 @@ form.onsubmit = async e => {
   $('send').hidden = $('reset').disabled = $('intro').hidden = true;
   $('stop').hidden = false;
   $('query').value = '';
-  for (const id of ['answer','sources','progress','completion']) $(id)?.removeAttribute('id');
+  for (const id of ['answer','progress','completion']) $(id)?.removeAttribute('id');
   const turn = add($('thread'),'section','','turn');
   add(turn,'div',query,'question');
   label(add(turn,'strong'),'上海漫游','Shanghai Guide');
-  const answer = add(turn,'article'), refs = add(turn,'div');
+  const answer = add(turn,'article');
+  let raw = '';
   const progress = add(turn,'div','','state'), note = add(turn,'small');
-  answer.id='answer'; refs.id='sources'; progress.id='progress'; note.id='completion';
+  answer.id='answer'; progress.id='progress'; note.id='completion';
   let complete = false, failed = false;
   label(progress,'处理中','Processing');
   const stages = {classify:'理解问题 / Understanding',retrieve_chinese_queries:'查找资料 / Retrieving',evidence_audit:'核对资料 / Checking',generate_stream:'正在回答 / Answering'};
   window.scrollTo(0,document.body.scrollHeight);
   try {
-    const response = await fetch('/api/chat/stream',{method:'POST',signal:controller.signal,
+    const response = await fetch('/api/chat/stream?reader=true',{method:'POST',signal:controller.signal,
       headers:{'Content-Type':'application/json'},body:JSON.stringify({query,user_id:user,session_id:session,output_language:$('language').value || null})});
     if (!response.ok) throw Error();
     await readStream(response.body,(type,data)=>{
       const follow = document.documentElement.scrollHeight - innerHeight - scrollY < 100;
       if (type==='status') label(progress,...(stages[data.stage] || '正在整理 / Preparing').split(' / '));
-      if (type==='paragraph' || (type==='delta' && !data.alias_of)) answer.textContent += data.text;
-      if (type==='sources') sources(refs,data.sources);
+      if (type==='paragraph' || (type==='delta' && !data.alias_of)) renderAnswer(answer, raw += data.text);
       if (type==='error' || type==='interrupted') {
         failed = true;
         label(progress,'回答中断，请重试','Response interrupted. Please retry.');
       }
       if (type==='final' && !failed) {
         complete = true;
-        answer.textContent = data.answer;
-        sources(refs,data.sources || []);
+        renderAnswer(answer,data.answer);
         label(progress,'完成','Completed');
       }
       if (follow && answer.offsetHeight < innerHeight * .6) window.scrollTo(0,document.body.scrollHeight);

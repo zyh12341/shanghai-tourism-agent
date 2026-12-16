@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 from core.schemas import StrictModel
 from core.answer_schemas import ReasonCode
 from core.retrieval_context import task_specs
+from tools.route_context import area_links
 from core.llm_client import ServiceError
 from core.timing import current_metrics
 from .answer_guard import AnswerGuard, GuardOutcome
@@ -111,6 +112,10 @@ class EvidenceGate(AnswerGuard):
                                  'metadata': [c.metadata for c in s.citations],
                                  'candidate_task_ids': list(dict.fromkeys(b.task_id for b in s.bindings))} for s in clean],
                    'stage': 'pre_retrieval' if pre_retrieval else 'post_retrieval', 'evidence_origin': evidence_origin}
+        if plan and plan.constraints.duration_days:
+            links = area_links(clean)
+            if links:
+                context['area_links'] = links
         try:
             decision = await self.llm.structured('evidence_audit', [
                 {'role': 'system', 'content': prompt_text('evidence_audit_system.md')},

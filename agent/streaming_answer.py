@@ -3,9 +3,11 @@ import json
 import re
 from types import SimpleNamespace
 from core.answer_schemas import AnswerCitation, FinalAnswerResult, REFUSALS
+from tools.route_context import area_links
 from core.llm_client import ServiceError
 from core.retrieval_context import task_specs
 from core.timing import current_metrics
+from .daily_plan import daily_tasks, daily_error
 from .evidence_gate import EvidenceGate
 from .final_answer import FinalAnswerService, number_tokens
 from .merge_chain import prompt_text
@@ -32,7 +34,20 @@ class StreamingAnswerService(FinalAnswerService):
                                          'sources': [{'title': c.document, 'url': c.url} for c in s.citations]} for s in outcome.sources],
                    'user_context': [m['content'] for m in history[-4:] if m.get('role') == 'user'],
                    'evidence_origin': self.origin}
-        return [{'role': 'system', 'content': prompt_text('final_answer_stream_system.md')},
+        instructions = prompt_text('final_answer_stream_system.md')
+        if daily_tasks(plan, request.query):
+            instructions += prompt_text('daily_plan.md')
+            links = area_links(outcome.sources)
+            context['area_links'] = links
+            # A single base avoids confusing similarly named branches during a stay.
+            hotels = daily_tasks(plan, request.query)['hotels']
+            stays = set().union(*(outcome.support[t] for t in hotels))
+            addressed = [s for s in outcome.sources if s.id in stays and re.search(r'地址[：:].*\d+号', s.content)]
+            if addressed and not re.search(r'换酒店|不同酒店|不同的住宿|different hotels|change hotels',request.query,re.I):
+                context['base_hotel'] = addressed[0].id
+            if len(links) >= plan.constraints.duration_days:
+                context['daily_areas'] = links[:plan.constraints.duration_days]
+        return [{'role': 'system', 'content': instructions},
                 {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
 
     def check_paragraph(self, raw, intent, plan, outcome):
@@ -85,28 +100,66 @@ class StreamingAnswerService(FinalAnswerService):
             result = self.reject(request, intent, plan, outcome.reason_code or 'insufficient_evidence', sources, debug)
             yield 'complete', (result, [], debug);return
         yield 'status', {'stage': 'generate_stream', 'delivery': 'native_paragraph_checked'}
-        paragraphs = [];covered = set();used = {};buffer = '';stream = self.llm.stream(self.messages(request, intent, plan, outcome, history))
+        paragraphs = [];covered = set();used = {}
+        messages = self.messages(request, intent, plan, outcome, history)
+
+        groups = daily_tasks(plan, request.query)
 
         def accept(raw):
             if raw.strip() in REFUSALS.values():raise UnsafeParagraph('model_declined')
             text, tasks, ids = self.check_paragraph(raw, intent, plan, outcome)
+            if groups and len(paragraphs) >= plan.constraints.duration_days:
+                raise UnsafeParagraph('extra_day')
+            error = daily_error(text, len(paragraphs)+1, groups, tasks, ids, outcome, intent.output_language)
+            if error:
+                raise UnsafeParagraph(error)
             if sum(len(p) for p in paragraphs) + len(text) > 14000:raise UnsafeParagraph('answer_too_large')
             paragraphs.append(text);covered.update(tasks)
-            for sid in ids:used.setdefault(sid, set()).update(tasks)
+            for sid in ids:used.setdefault(sid, set()).update(t for t in tasks if sid in outcome.support[t])
             if current_metrics.get():current_metrics.get().visible()
             return {'id': len(paragraphs), 'text': ('\n\n' if len(paragraphs) > 1 else '') + text,
                     'task_ids': sorted(tasks), 'source_ids': sorted(ids), 'validation': 'lightweight_program_checks'}
 
+        async def produce():
+            stream = self.llm.stream(messages)
+            buffer = ''
+            try:
+                async for token in stream:
+                    buffer += token
+                    while '\n\n' in buffer:
+                        raw, buffer = buffer.split('\n\n', 1)
+                        if raw.strip():
+                            yield accept(raw.strip())
+                    if len(buffer) > self.s.stream_max_paragraph_chars:
+                        raise UnsafeParagraph('paragraph_too_large')
+                if buffer.strip():
+                    yield accept(buffer.strip())
+                if groups and len(paragraphs) != plan.constraints.duration_days:
+                    raise UnsafeParagraph('missing_day')
+                if covered != set(outcome.support):
+                    raise UnsafeParagraph('missing_task_output')
+                if not paragraphs:
+                    raise UnsafeParagraph('empty_generation')
+            finally:
+                await stream.aclose()
+
         try:
-            async for token in stream:
-                buffer += token
-                while '\n\n' in buffer:
-                    raw, buffer = buffer.split('\n\n', 1)
-                    if raw.strip():yield 'paragraph', accept(raw.strip())
-                if len(buffer) > self.s.stream_max_paragraph_chars:raise UnsafeParagraph('paragraph_too_large')
-            if buffer.strip():yield 'paragraph', accept(buffer.strip())
-            if covered != set(outcome.support):raise UnsafeParagraph('missing_task_output')
-            if not paragraphs:raise UnsafeParagraph('empty_generation')
+            for attempt in range(2):
+                try:
+                    async for paragraph in produce():
+                        yield 'paragraph', paragraph
+                    break
+                except UnsafeParagraph as exc:
+                    if (attempt or not groups or len(paragraphs) >= plan.constraints.duration_days
+                            or str(exc) in {'model_declined','internal_or_out_of_scope_output','answer_too_large'}):
+                        raise
+                    # At most one repair, only for the unseen remainder; same approved evidence.
+                    debug['daily_repair'] = str(exc)
+                    messages.append({'role':'user','content':json.dumps({
+                        'already_delivered': paragraphs, 'validation_error':str(exc),
+                        'resume_at_day':len(paragraphs)+1,
+                        'instruction':'只从resume_at_day当天开始写到最后一天。绝不重发之前的日期。逐天选area_links中的一组，行程必须出现该地名，吃选该组meal_ids的店。段末同时引用该组guide_ids中的路线、该餐厅和base_hotel，核对地址和编号。每段开头标全任务。'
+                    },ensure_ascii=False)})
         except (UnsafeParagraph, ServiceError) as error:
             code = str(error) if isinstance(error, UnsafeParagraph) else error.code
             debug['stream_interruption'] = code
@@ -119,8 +172,6 @@ class StreamingAnswerService(FinalAnswerService):
             if isinstance(error, ServiceError):raise
             result = self.reject(request, intent, plan, 'unsupported_information', sources, debug)
             yield 'complete', (result, [], debug);return
-        finally:
-            await stream.aclose()
         byid = {s.id: s for s in outcome.sources}
         result = FinalAnswerResult(status='answer', evidence_sufficient=True,
                                    supported_task_ids=sorted(covered), answer_language=intent.output_language,

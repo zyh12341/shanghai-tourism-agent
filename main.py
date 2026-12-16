@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 import asyncio
 import hashlib
@@ -143,9 +144,28 @@ def create_app(settings=None,agent=None):
         return {'code':200,'data':result}
 
     @app.post('/api/chat/stream')
-    async def stream(body:ChatRequest,request:Request):
+    async def stream(body:ChatRequest,request:Request,reader:bool=False):
         async def events():
+            # Reader deltas may split a reference across chunks (buffered mode).
+            tail = ''
             async for event,data in managed_events(body,request):
+                if reader:
+                    if event in ('source','sources','intent','plan'):
+                        continue
+                    if event=='paragraph':
+                        data={'text': re.sub(r'[ \t]*\[S\d+\]', '', data['text']).rstrip()}
+                    elif event=='delta' and data.get('alias_of'):
+                        continue
+                    elif event=='delta':
+                        chunk = tail + data['text']
+                        suffix = re.search(r'\[(?:S\d*)?$', chunk)
+                        cut = suffix.start() if suffix else len(chunk)
+                        tail = chunk[cut:]
+                        data = {'text':re.sub(r'[ \t]*\[S\d+\]', '', chunk[:cut])}
+                    elif event=='final':
+                        data={'answer': re.sub(r'\n{3,}', '\n\n', re.sub(r'[ \t]*\[S\d+\]', '', data['answer'])).strip()}
+                    elif event=='interrupted':
+                        data={'message':data.get('message','')}
                 yield 'event: '+event+'\ndata: '+json.dumps(data,ensure_ascii=False)+'\n\n'
         return StreamingResponse(events(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
