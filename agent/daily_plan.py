@@ -49,3 +49,11 @@ def daily_error(text, day, groups, tasks, ids, outcome, lang):
                 return 'missing_street_number'
             if any(street not in evidence.replace(' ', '') for street in streets):
                 return 'unsupported_street_number'
+
+
+def food_walk(plan):
+    if not 1 <= (plan.constraints.duration_days or 0) <= 7 or len(plan.tasks)!=2:
+        return False
+    return (any(t.type in ('attraction','itinerary') for t in plan.tasks)
+            and any(t.type=='dining' for t in plan.tasks)
+            and any(re.search(r'附近|周边|景区|景点',t.query_zh) for t in plan.tasks if t.type=='dining'))

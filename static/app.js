@@ -174,7 +174,11 @@ form.onsubmit = async e => {
       if (type==='paragraph' || (type==='delta' && !data.alias_of)) renderAnswer(answer, raw += data.text);
       if (type==='error' || type==='interrupted') {
         failed = true;
-        label(progress,'回答中断，请重试','Response interrupted. Please retry.');
+        if (data.error?.code?.startsWith('dify_')) {
+          label(progress,'知识库暂时不可用，请稍后重试。','The travel database is unavailable. Please try again later.');
+        } else {
+          label(progress,'回答中断，请重试','Response interrupted. Please retry.');
+        }
       }
       if (type==='final' && !failed) {
         complete = true;

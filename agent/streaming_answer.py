@@ -7,7 +7,7 @@ from tools.route_context import area_links
 from core.llm_client import ServiceError
 from core.retrieval_context import task_specs
 from core.timing import current_metrics
-from .daily_plan import daily_tasks, daily_error
+from .daily_plan import daily_tasks, daily_error, food_walk
 from .evidence_gate import EvidenceGate
 from .final_answer import FinalAnswerService, number_tokens
 from .merge_chain import prompt_text
@@ -31,10 +31,13 @@ class StreamingAnswerService(FinalAnswerService):
                    'approved_tasks': [{**t.model_dump(exclude_defaults=True),
                                        'evidence_ids': sorted(outcome.support[t.id])} for t in task_specs(plan)],
                    'approved_evidence': [{'id': s.id, 'content': s.content,
+                                         'web_name_matches': sorted({n for c in s.citations for n in c.metadata.get('discovery_matches',{})}),
                                          'sources': [{'title': c.document, 'url': c.url} for c in s.citations]} for s in outcome.sources],
                    'user_context': [m['content'] for m in history[-4:] if m.get('role') == 'user'],
                    'evidence_origin': self.origin}
         instructions = prompt_text('final_answer_stream_system.md')
+        if food_walk(plan):
+            instructions += prompt_text('day_food.md')
         if daily_tasks(plan, request.query):
             instructions += prompt_text('daily_plan.md')
             links = area_links(outcome.sources)
@@ -105,10 +108,17 @@ class StreamingAnswerService(FinalAnswerService):
 
         groups = daily_tasks(plan, request.query)
 
+        walk = food_walk(plan)
         def accept(raw):
             if raw.strip() in REFUSALS.values():raise UnsafeParagraph('model_declined')
             text, tasks, ids = self.check_paragraph(raw, intent, plan, outcome)
-            if groups and len(paragraphs) >= plan.constraints.duration_days:
+            if walk:
+                n = len(paragraphs)+1
+                if not re.match(rf'(?:第\s*{n}\s*天|Day\s+{n}\b)',text,re.I):
+                    raise UnsafeParagraph('wrong_day_sequence')
+                if tasks!=set(outcome.support) or not re.search(r'(?im)^(?:吃|用餐|Eat|Food)[：:]\s*\S',text):
+                    raise UnsafeParagraph('missing_daily_meal')
+            if (groups or walk) and len(paragraphs) >= plan.constraints.duration_days:
                 raise UnsafeParagraph('extra_day')
             error = daily_error(text, len(paragraphs)+1, groups, tasks, ids, outcome, intent.output_language)
             if error:
@@ -134,7 +144,7 @@ class StreamingAnswerService(FinalAnswerService):
                         raise UnsafeParagraph('paragraph_too_large')
                 if buffer.strip():
                     yield accept(buffer.strip())
-                if groups and len(paragraphs) != plan.constraints.duration_days:
+                if (groups or walk) and len(paragraphs) != plan.constraints.duration_days:
                     raise UnsafeParagraph('missing_day')
                 if covered != set(outcome.support):
                     raise UnsafeParagraph('missing_task_output')
@@ -150,7 +160,7 @@ class StreamingAnswerService(FinalAnswerService):
                         yield 'paragraph', paragraph
                     break
                 except UnsafeParagraph as exc:
-                    if (attempt or not groups or len(paragraphs) >= plan.constraints.duration_days
+                    if (attempt or not (groups or walk) or len(paragraphs) >= plan.constraints.duration_days
                             or str(exc) in {'model_declined','internal_or_out_of_scope_output','answer_too_large'}):
                         raise
                     # At most one repair, only for the unseen remainder; same approved evidence.
@@ -158,7 +168,7 @@ class StreamingAnswerService(FinalAnswerService):
                     messages.append({'role':'user','content':json.dumps({
                         'already_delivered': paragraphs, 'validation_error':str(exc),
                         'resume_at_day':len(paragraphs)+1,
-                        'instruction':'只从resume_at_day当天开始写到最后一天。绝不重发之前的日期。逐天选area_links中的一组，行程必须出现该地名，吃选该组meal_ids的店。段末同时引用该组guide_ids中的路线、该餐厅和base_hotel，核对地址和编号。每段开头标全任务。'
+                        'instruction':'只重写未发的日期，从resume_at_day开始，每天一段同时标行程和餐饮两个任务，分别选获批引用，不写住宿。' if walk else '只从resume_at_day当天开始写到最后一天。绝不重发之前的日期。逐天选area_links中的一组，行程必须出现该地名，吃选该组meal_ids的店。段末同时引用该组guide_ids中的路线、该餐厅和base_hotel，核对地址和编号。每段开头标全任务。'
                     },ensure_ascii=False)})
         except (UnsafeParagraph, ServiceError) as error:
             code = str(error) if isinstance(error, UnsafeParagraph) else error.code

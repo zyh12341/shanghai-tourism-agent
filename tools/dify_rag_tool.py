@@ -5,6 +5,7 @@ import hashlib
 import re
 from urllib.parse import quote
 import httpx
+from .web_discovery import WebDiscovery, district, boost, local_records, local_hit
 from .route_context import route_focus, matches_area
 from core.llm_client import ServiceError
 from core.schemas import Evidence, Citation, EvidenceBinding
@@ -47,6 +48,7 @@ class DifyRetriever:
     def __init__(self, settings, transport=None):
         self.s=settings
         self.http=httpx.AsyncClient(timeout=settings.timeout,transport=transport,trust_env=False)
+        self.web = WebDiscovery(settings,self.http)
         self.semaphore=None  # Bind to the serving event loop, not module import.
 
     async def close(self): await self.http.aclose()
@@ -99,7 +101,17 @@ class DifyRetriever:
                 routes.setdefault(identity,[]).append({'task_id':spec.id,'query_zh':query.query_zh,'category':category,'dataset_id':dataset})
         for identity,bindings in routes.items():tasks.append(self.one(*identity,bindings=bindings))
         if not tasks: raise ServiceError('dify_selected_datasets_missing',503)
+        area = district(plan) if any(t.type in ('itinerary','attraction','dining') for t in plan.tasks) else ''
+        discover = self.s.web_discovery and any(t.type in ('itinerary','attraction','dining') for t in plan.tasks)
+        if discover:
+            tasks.append(asyncio.wait_for(self.web.search(area),timeout=16))
         groups=await asyncio.gather(*tasks,return_exceptions=True)
+        names = {}
+        if discover:
+            result = groups.pop()
+            names = result if isinstance(result,dict) else {}
+            if not names:
+                warnings.append('web_discovery_unavailable')
         good=[]
         for g in groups:
             if isinstance(g,ServiceError): warnings.append(g.code)
@@ -107,6 +119,25 @@ class DifyRetriever:
             else: good.append(g)
         if not good: raise ServiceError('dify_all_retrievals_failed')
         # Preserve original task bindings. A place match is a candidate, not proof of distance.
+        if area:
+            # Retrieve concrete attractions even when guide overviews only give a route count.
+            extras = []
+            for (_,dataset), original in routes.items():
+                for b in original:
+                    key = b['category']
+                    if key not in ('attractions','guides','dining'):
+                        continue
+                    topic = {'guides':'经典景点路线 主要景点 每日行程',
+                             'attractions':'著名景点 地标 景点介绍',
+                             'dining':'特色美食 老字号 餐厅 地址'}[key]
+                    extras.append(self.one('上海'+area+('新区' if area=='浦东' else '区')+topic,dataset,[b]))
+                    if names and key in ('attractions','guides'):
+                        extras.append(self.one(area+' '+' '.join(list(names)[:5]),dataset,[b]))
+            for items in await asyncio.gather(*extras,return_exceptions=True):
+                if isinstance(items,list):
+                    good.append(items)
+            good = [[s for s in g if local_hit(s,area)] for g in good]
+            good.insert(0,local_records(area,routes))
         focus = route_focus(plan, good)
         dining = self.s.datasets.get('dining')
         bindings = [b for group in routes.values() for b in group if b['category']=='dining']
@@ -127,12 +158,15 @@ class DifyRetriever:
                         linked = [s for s in hits if matches_area(s.content,name)]
                         if linked:
                             local_groups.append(linked[:2])
-            if len(local_groups) >= plan.constraints.duration_days:
+            if not area and len(local_groups) >= plan.constraints.duration_days:
                 # Keep the original free-text results for constrained searches.
                 if not (plan.constraints.budget or plan.constraints.preferences or plan.constraints.additional):
                     good = [g for g in good if not g or not g[0].bindings or
                             any(b.category != 'dining' for b in g[0].bindings)]
-            good.extend(local_groups)
+            good.extend([[s for s in g if not area or local_hit(s,area)] for g in local_groups])
+        if names:
+            for group in good:
+                boost(group,names)
         sources=deduplicate(good)
         if sum(len(g) for g in good)>len(sources): warnings.append('retrieval_deduplicated_or_limited_to_20')
         return sources, sorted(set(warnings))

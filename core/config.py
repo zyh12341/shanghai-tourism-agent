@@ -21,6 +21,8 @@ def base_url(value: str) -> str:
 class Settings:
     mode: str = 'live'
     sample_routes: bool = False
+    web_discovery: bool = False
+    web_model: str = 'gpt-4.1-mini'
     llm_base_url: str = 'https://api.chatanywhere.tech/v1'
     llm_api_key: str = field(default='', repr=False)
     classify_model: str = 'deepseek-v4.1-flash'
@@ -96,6 +98,7 @@ class Settings:
         def get(name, default=''): return str(values.get(name) or default).strip()
         def flag(name, default=False): return get(name, str(default)).lower() == 'true'
         s = cls(
+            web_discovery=flag('WEB_DISCOVERY'), web_model=get('WEB_MODEL',cls.web_model),
             sample_routes=flag('SAMPLE_ROUTES'), mode=get('APP_MODE', 'demo'), llm_base_url=base_url(get('LLM_BASE_URL', cls.llm_base_url)),
             llm_api_key=get('LLM_API_KEY'), classify_model=get('LLM_CLASSIFY_MODEL', cls.classify_model),
             parser_model=get('LLM_PARSER_MODEL', cls.parser_model), generation_model=get('LLM_GENERATION_MODEL', cls.generation_model),
