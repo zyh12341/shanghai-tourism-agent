@@ -61,7 +61,7 @@ def recommendation_links(specs, entities, sources):
             for line in body.splitlines():
                 if place not in line:
                     continue
-                if '→' in line:
+                if '→' in line or ('依次经过' in line and '线路' in line):
                     links[source.id] = '同线路点位，不能推断距离'
                 elif re.search(r'毗邻|紧邻|相邻|旁边|对面|附近|步行可达|周边',line):
                     links[source.id] = '文中含位置关系，请核实对象'

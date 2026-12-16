@@ -52,7 +52,7 @@ def grounding_errors(result, query, history):
     for i,task in enumerate(result.tasks):
         if any(not e.strip() or e not in context for e in task.request_evidence):errors.append('unsupported_task:'+str(i))
         if task.type=='hotel' and not re.search(r'hotel|hostel|stay|accommodat|住宿|酒店|宾馆|住哪|住处|旅馆|住的',context,re.I):errors.append('unrequested_hotel_task:'+str(i))
-        if task.type=='dining' and not re.search(r'restaurant|dinner|lunch|food|eat|breakfast|餐|饭|吃|美食|茶',context,re.I):errors.append('unrequested_dining_task:'+str(i))
+        if task.type=='dining' and not re.search(r'restaurant|dinner|lunch|food|eat|breakfast|餐|饭|吃|美食|茶|菜馆|馆子|小笼|生煎|本帮菜',context,re.I):errors.append('unrequested_dining_task:'+str(i))
         if re.search(r'交通便利|位置便利|交通方便',task.query_zh) and not re.search(r'便利|方便|便捷|easy to reach|easy access|convenient',context,re.I):errors.append('unrequested_access_preference')
         if re.search(r'附近|周边',task.query_zh) and not re.search(r'附近|周边|near|around|close to',context,re.I):errors.append('unrequested_nearby_preference')
         if re.search(r'老人|老年|适老',task.query_zh) and not re.search(r'老人|老年|elderly|senior|aged',context,re.I):errors.append('inferred_age_constraint')

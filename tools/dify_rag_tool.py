@@ -167,6 +167,8 @@ class DifyRetriever:
         if names:
             for group in good:
                 boost(group,names)
+        from .literal_search import exact_groups
+        good = list(exact_groups(routes)) + good
         sources=deduplicate(good)
         if sum(len(g) for g in good)>len(sources): warnings.append('retrieval_deduplicated_or_limited_to_20')
         return sources, sorted(set(warnings))

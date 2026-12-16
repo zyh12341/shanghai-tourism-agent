@@ -36,6 +36,9 @@ class StreamingAnswerService(FinalAnswerService):
                    'user_context': [m['content'] for m in history[-4:] if m.get('role') == 'user'],
                    'evidence_origin': self.origin}
         instructions = prompt_text('final_answer_stream_system.md')
+        instructions += '\n严禁代码块。段内不用空行。每段必须完整，格式为[task_1]正文[S1]，按各任务的evidence_ids选编号。'
+        if len(plan.tasks)==1 and plan.tasks[0].type=='itinerary' and plan.constraints.duration_days:
+            instructions += '\n每天一段，从第1天写到规划上限，区间多出的天标可选。每一天单独标任务和段末引用，不加前言和结尾。老幼同行优先少换乘、留休息时间，把轻松节奏作为建议，不承诺无障碍。'
         if food_walk(plan):
             instructions += prompt_text('day_food.md')
         if daily_tasks(plan, request.query):
@@ -112,6 +115,7 @@ class StreamingAnswerService(FinalAnswerService):
         def accept(raw):
             if raw.strip() in REFUSALS.values():raise UnsafeParagraph('model_declined')
             text, tasks, ids = self.check_paragraph(raw, intent, plan, outcome)
+            if text in paragraphs:raise UnsafeParagraph('missing_task_output' if covered!=set(outcome.support) else 'duplicate_paragraph')
             if walk:
                 n = len(paragraphs)+1
                 if not re.match(rf'(?:第\s*{n}\s*天|Day\s+{n}\b)',text,re.I):
@@ -136,10 +140,17 @@ class StreamingAnswerService(FinalAnswerService):
             try:
                 async for token in stream:
                     buffer += token
-                    while '\n\n' in buffer:
-                        raw, buffer = buffer.split('\n\n', 1)
-                        if raw.strip():
-                            yield accept(raw.strip())
+                    # Only split at a completed reference or an explicit new task.
+                    # A visual blank line inside a day is not an evidence boundary.
+                    while True:
+                        boundary = re.search(r'\[S\d+\](?P<sep>(?:[ \t]*\r?\n){2,}|\s*(?=\[task_\d))',buffer)
+                        if not boundary:
+                            break
+                        raw = buffer[:boundary.start('sep')].strip()
+                        if not re.search(r'\[S\d+\]$',raw):
+                            break
+                        buffer = buffer[boundary.end():]
+                        yield accept(raw)
                     if len(buffer) > self.s.stream_max_paragraph_chars:
                         raise UnsafeParagraph('paragraph_too_large')
                 if buffer.strip():
@@ -160,9 +171,19 @@ class StreamingAnswerService(FinalAnswerService):
                         yield 'paragraph', paragraph
                     break
                 except UnsafeParagraph as exc:
+                    if not attempt and not (groups or walk) and paragraphs and str(exc) in {
+                            'missing_citation','unapproved_citation','missing_task_marker','missing_task_output'}:
+                        debug['resume_reason'] = str(exc)
+                        remaining = set(outcome.support) - covered
+                        messages.append({'role':'user','content':json.dumps({
+                            'already_sent':paragraphs,
+                            'remaining':{k:sorted(outcome.support[k]) for k in sorted(remaining or set(outcome.support))},
+                            'instruction':'只续写未发出的需求或剩余行程，不重复已发内容。每段开头写[task_编号]，段末使用该任务获批的[S编号]。'
+                        },ensure_ascii=False)})
+                        continue
                     if not attempt and not paragraphs and not (groups or walk) and str(exc) in {
                             'unsupported_number', 'unsupported_chinese_number', 'missing_citation',
-                            'wrong_answer_language', 'unapproved_citation'}:
+                            'wrong_answer_language', 'unapproved_citation', 'missing_task_marker'}:
                         debug['paragraph_repair'] = str(exc)
                         messages.append({'role':'user','content':
                             f'上一稿校验未通过（{exc}）。请用{intent.output_language}按原任务重写，英文回答保留必要中文专名，其余用英语。'
