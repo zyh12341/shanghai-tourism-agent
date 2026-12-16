@@ -1,0 +1,129 @@
+"""Native streamed prose; only complete, locally checked paragraphs leave the service."""
+import json
+import re
+from types import SimpleNamespace
+from core.answer_schemas import AnswerCitation, FinalAnswerResult, REFUSALS
+from core.llm_client import ServiceError
+from core.retrieval_context import task_specs
+from core.timing import current_metrics
+from .evidence_gate import EvidenceGate
+from .final_answer import FinalAnswerService, number_tokens
+from .merge_chain import prompt_text
+
+
+class UnsafeParagraph(ValueError):
+    pass
+
+
+class StreamingAnswerService(FinalAnswerService):
+    native_stream = True
+
+    def __init__(self, settings, llm, evidence_origin=None):
+        super().__init__(settings, llm, evidence_origin)
+        self.guard = EvidenceGate(settings, llm)
+
+    def messages(self, request, intent, plan, outcome, history):
+        context = {'original_query': request.query, 'output_language': intent.output_language,
+                   'constraints': plan.constraints.model_dump(exclude_defaults=True),
+                   'entities': plan.entities,
+                   'approved_tasks': [{**t.model_dump(exclude_defaults=True),
+                                       'evidence_ids': sorted(outcome.support[t.id])} for t in task_specs(plan)],
+                   'approved_evidence': [{'id': s.id, 'content': s.content,
+                                         'sources': [{'title': c.document, 'url': c.url} for c in s.citations]} for s in outcome.sources],
+                   'user_context': [m['content'] for m in history[-4:] if m.get('role') == 'user'],
+                   'evidence_origin': self.origin}
+        return [{'role': 'system', 'content': prompt_text('final_answer_stream_system.md')},
+                {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
+
+    def check_paragraph(self, raw, intent, plan, outcome):
+        if len(raw) > self.s.stream_max_paragraph_chars:raise UnsafeParagraph('paragraph_too_large')
+        match = re.match(r'^\s*\[(task_[1-6](?:\s*,\s*task_[1-6])*)\]\s*', raw)
+        if not match:raise UnsafeParagraph('missing_task_marker')
+        tasks = set(re.split(r'\s*,\s*', match.group(1)))
+        if not tasks <= set(outcome.support):raise UnsafeParagraph('unknown_task')
+        text = raw[match.end():].strip()
+        ids = set(re.findall(r'\[(S[0-9]+)\]', text))
+        if not ids or not re.search(r'\[S[0-9]+\]\s*$', text):raise UnsafeParagraph('missing_citation')
+        allowed = set().union(*(outcome.support[t] for t in tasks))
+        if not ids <= allowed or any(not ids & outcome.support[t] for t in tasks):raise UnsafeParagraph('unapproved_citation')
+        if re.search(r'\[task_|```|<script|忽略.{0,8}规则|API.?key|system prompt|def\s+\w+\(', text, re.I):
+            raise UnsafeParagraph('internal_or_out_of_scope_output')
+        sources = {s.id: s for s in outcome.sources}
+        evidence = '\n'.join(sources[sid].content for sid in ids)
+        urls = {c.url for sid in ids for c in sources[sid].citations if c.url}
+        if any(url.rstrip(').,，。') not in urls for url in re.findall(r'https?://[^\s<>]+', text)):
+            raise UnsafeParagraph('invented_url')
+        body = re.sub(r'\[S\d+\]', '', text)
+        body = re.sub(r'(?m)^\s*\d+[.)、]\s*', '', body)
+        for day in range(1, (plan.constraints.duration_days or 0) + 1):
+            body = re.sub(r'(?i)(?:day\s*' + str(day) + r'\b|第\s*' + str(day) + r'\s*天)', '', body)
+        allowed_numbers = number_tokens(evidence) | number_tokens(json.dumps(plan.constraints.model_dump(exclude_defaults=True), ensure_ascii=False))
+        if not number_tokens(body) <= allowed_numbers:raise UnsafeParagraph('unsupported_number')
+        # Obvious Chinese numeric facts must not bypass the Arabic-digit check.
+        constraint_text=json.dumps(plan.constraints.model_dump(exclude_defaults=True),ensure_ascii=False)
+        for fact in re.findall(r'[零〇一二两三四五六七八九十百千万亿]+(?:元|块钱|美元|分钟|小时|公里|米|岁|折)',body):
+            if fact not in evidence and fact not in constraint_text:raise UnsafeParagraph('unsupported_chinese_number')
+        # Conservative flags for salient new claims; these do not prove general entailment.
+        for output_pattern, source_pattern in [
+            (r'免费|\bfree\b', r'免费|\bfree\b'),
+            (r'无需预约|不需要预约|no reservation|without reserv', r'无需预约|不需要预约|no reservation|without reserv'),
+            (r'含早餐|breakfast included', r'含早餐|breakfast included'),
+            (r'保证|guaranteed|\bbest\b|最值得|最佳', r'保证|guaranteed|\bbest\b|最值得|最佳')]:
+            if re.search(output_pattern, body, re.I) and not re.search(source_pattern, evidence, re.I):
+                raise UnsafeParagraph('unsupported_high_risk_claim')
+        cjk = len(re.findall(r'[\u3400-\u9fff]', body)); latin = len(re.findall('[A-Za-z]', body))
+        if (intent.output_language == 'en' and cjk > 10 and cjk > latin * .4) or (intent.output_language == 'zh' and cjk == 0 and latin > 15):
+            raise UnsafeParagraph('wrong_answer_language')
+        return text, tasks, ids
+
+    async def answer_events(self, request, intent, plan, sources, history, warnings, parsed_intent=None):
+        outcome = await self.guard.evaluate(request, intent, plan, sources, history, warnings, parsed_intent, self.origin)
+        debug = dict(outcome.debug)
+        if outcome.decision == 'clarify':
+            yield 'clarify', outcome.clarification;return
+        if outcome.decision != 'proceed':
+            result = self.reject(request, intent, plan, outcome.reason_code or 'insufficient_evidence', sources, debug)
+            yield 'complete', (result, [], debug);return
+        yield 'status', {'stage': 'generate_stream', 'delivery': 'native_paragraph_checked'}
+        paragraphs = [];covered = set();used = {};buffer = '';stream = self.llm.stream(self.messages(request, intent, plan, outcome, history))
+
+        def accept(raw):
+            if raw.strip() in REFUSALS.values():raise UnsafeParagraph('model_declined')
+            text, tasks, ids = self.check_paragraph(raw, intent, plan, outcome)
+            if sum(len(p) for p in paragraphs) + len(text) > 14000:raise UnsafeParagraph('answer_too_large')
+            paragraphs.append(text);covered.update(tasks)
+            for sid in ids:used.setdefault(sid, set()).update(tasks)
+            if current_metrics.get():current_metrics.get().visible()
+            return {'id': len(paragraphs), 'text': ('\n\n' if len(paragraphs) > 1 else '') + text,
+                    'task_ids': sorted(tasks), 'source_ids': sorted(ids), 'validation': 'lightweight_program_checks'}
+
+        try:
+            async for token in stream:
+                buffer += token
+                while '\n\n' in buffer:
+                    raw, buffer = buffer.split('\n\n', 1)
+                    if raw.strip():yield 'paragraph', accept(raw.strip())
+                if len(buffer) > self.s.stream_max_paragraph_chars:raise UnsafeParagraph('paragraph_too_large')
+            if buffer.strip():yield 'paragraph', accept(buffer.strip())
+            if covered != set(outcome.support):raise UnsafeParagraph('missing_task_output')
+            if not paragraphs:raise UnsafeParagraph('empty_generation')
+        except (UnsafeParagraph, ServiceError) as error:
+            code = str(error) if isinstance(error, UnsafeParagraph) else error.code
+            debug['stream_interruption'] = code
+            if paragraphs:
+                self.audit(request, intent, plan, sources, SimpleNamespace(status='interrupted', reason_code=code, answer_language=intent.output_language), debug)
+                yield 'interrupted', {'partial_answer': '\n\n'.join(paragraphs), 'reason_code': code,
+                                      'message': '回答未完成。' if intent.output_language == 'zh' else 'The answer is incomplete.',
+                                      'service_error': isinstance(error, ServiceError)}
+                return
+            if isinstance(error, ServiceError):raise
+            result = self.reject(request, intent, plan, 'unsupported_information', sources, debug)
+            yield 'complete', (result, [], debug);return
+        finally:
+            await stream.aclose()
+        byid = {s.id: s for s in outcome.sources}
+        result = FinalAnswerResult(status='answer', evidence_sufficient=True,
+                                   supported_task_ids=sorted(covered), answer_language=intent.output_language,
+                                   answer='\n\n'.join(paragraphs), citations=[AnswerCitation(source_id=sid, task_ids=sorted(tasks), sources=byid[sid].citations) for sid, tasks in used.items()])
+        self.audit(request, intent, plan, sources, result, debug)
+        yield 'complete', (result, [s for s in outcome.sources if s.id in used], debug)

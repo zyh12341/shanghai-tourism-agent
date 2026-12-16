@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>海上漫游 · 上海文旅助手</title><link rel="stylesheet" href="/static/app.css"></head>
+<body><header><strong><span>沪</span> 海上漫游</strong><small>SHANGHAI GUIDE</small>
+<button id="reset">＋ 新对话 / New chat</button></header>
+<main><section id="intro">
+<div class="poster">
+<svg viewBox="0 0 900 280" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+<circle cx="688" cy="122" r="81" fill="#ef694b"/>
+<path d="M0 222H370v-29h36v-25h29v31h22v-61h26v57h40v-36h31v37h17v-60h32v56h30v-30h29v33h22v-83h33v83h30v-37h55v24h61v-70h37v118H0" fill="#98bcb4"/>
+<g fill="#115452"><path d="M508 220v-35h25v35h13l39-85 6-73 5 73 40 85h-13l-32-71-31 71h22V98h18v122h53v-63h30v63h17V95l35-23v148h13V111h9V96h9V79h7V63h5v16h7v17h9v15h9v109h12Q853 98 826 35l27-8Q895 130 891 220h9v10H370v-10Z"/>
+<circle cx="591" cy="132" r="25"/><circle cx="591" cy="80" r="13"/><path stroke="#115452" stroke-width="3" d="M591 15v78"/></g>
+<path d="M707 100l20-13v23h-20Z" fill="#f6e8d1"/>
+<path fill="#367f79" d="M0 218Q230 203 500 226T900 223v57H0"/>
+<path fill="#124d50" d="M0 220q151-9 395 39l50 21H0"/>
+<path stroke="#d1e0ca" stroke-width="2" d="M430 239h98m69 22h101m-16-20h107m30 11h70m-408 17h50"/>
+<path fill="#fff8df" d="M549 247h75l-13 9h-51zm11-4v-8h40v8z"/></svg>
+<div><b>31°14′ N　121°28′ E</b><h1>上海，怎么逛？</h1><p>从一条路线，开始你的上海之旅。</p></div></div>
+<h2>灵感路线 <small>EXPLORE</small></h2>
+<nav>
+<button data-q="杨浦两日游怎么安排？想去复兴岛和巧克力剧场。"><i>01 / 杨浦　↗</i>复兴岛出发，玩两天</button>
+<button data-q="带孩子去金山，有什么亲子路线？"><i>02 / 金山　↗</i>带娃去郊野撒欢</button>
+<button data-q="Plan a park walk in Pudong. How far is it?"><i>03 / 浦东　↗</i>A walk in the parks</button>
+</nav></section>
+<div id="thread" role="log" aria-label="对话记录"></div>
+<footer><div id="health" role="status">正在连接服务…</div>
+<form><textarea id="query" required maxlength="2000" rows="2" aria-label="旅行问题" placeholder="想去哪里？告诉我天数、同行人和偏好… / Ask in English"></textarea>
+<div class="bar"><select id="language" aria-label="回答语言"><option value="">跟随提问 / Auto</option><option value="zh">中文</option><option value="en">English</option></select>
+<button id="stop" type="button" hidden>停止 / Stop</button><button id="send" disabled>发送 ↑</button></div></form>
+<aside>上海文旅助手 · 开放时间、票价及预约要求请以官方最新公告为准</aside></footer></main>
+<script src="/static/app.js"></script></body></html>
