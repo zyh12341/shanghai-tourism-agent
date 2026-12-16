@@ -112,8 +112,7 @@ def test_missing_nearby_entity_requires_query_overlap():
     assert plan.entity_evidence=={'地标乙':'地标乙'} and plan.entities==['地标乙']
 
 
-def test_recheck_only_accepts_directly_bound_sources():
-    import json
+def test_single_audit_call_fails_closed_on_malformed_support():
     from agent.evidence_gate import EvidenceGate, EvidenceDecision
     from core.schemas import Citation, Evidence, EvidenceBinding, ChatRequest, IntentResult
     q='地标甲附近怎么逛'
@@ -124,19 +123,18 @@ def test_recheck_only_accepts_directly_bound_sources():
                      bindings=[EvidenceBinding(task_id='task_1',category='guides',query_zh=q,dataset_id='g')])
              for i,text in enumerate(['地标甲→景点乙','其他景点'],1)]
     class Judge:
-        def __init__(self,sid):
+        def __init__(self,decision):
             self.calls=0
-            self.sid=sid
+            self.decision=decision
         async def structured(self,role,messages,schema):
             self.calls+=1
-            if self.calls==1:
-                return EvidenceDecision(decision='deny',reason_code='insufficient_evidence')
-            assert [v['id'] for v in json.loads(messages[-1]['content'])['evidence']]==['S1']
-            return EvidenceDecision(decision='allow',supported_tasks={'task_1':[self.sid]})
-    for sid,expected in [('S1','proceed'),('S2','refuse')]:
-        judge=Judge(sid)
-        outcome=asyncio.run(EvidenceGate(Settings(),judge).evaluate(ChatRequest(query=q),intent,plan,records,[],[]))
-        assert judge.calls==2 and outcome.decision==expected
+            return self.decision
+    judge=Judge(EvidenceDecision(decision='deny',reason_code='insufficient_evidence'))
+    outcome=asyncio.run(EvidenceGate(Settings(),judge).evaluate(ChatRequest(query=q),intent,plan,records,[],[]))
+    assert judge.calls==1 and outcome.decision=='refuse' and outcome.reason_code=='insufficient_evidence'
+    judge=Judge(EvidenceDecision(decision='allow',supported_tasks={'task_1':['S9']}))
+    outcome=asyncio.run(EvidenceGate(Settings(),judge).evaluate(ChatRequest(query=q),intent,plan,records,[],[]))
+    assert judge.calls==1 and outcome.decision=='refuse'
 
 
 def test_opus_search_requires_actual_cited_results():
@@ -177,3 +175,104 @@ def test_explicit_day_without_inferred_hours():
     assert quantity('a day', r'天|日|days?')==1
     assert quantity('half a day', r'天|日|days?') is None
     assert quantity('a day', '小时') is None
+
+
+def test_audit_cross_task_or_unknown_references_are_sanitized_not_refused():
+    from agent.evidence_gate import EvidenceGate, EvidenceDecision
+    from core.schemas import (Citation, Evidence, EvidenceBinding, ChatRequest, QueryPlan,
+                              Constraints, RetrievalQuery)
+    q1, q2 = '徐汇区游玩路线', '徐汇区美食推荐'
+    plan = QueryPlan(constraints=Constraints(), retrieval_queries=[
+        RetrievalQuery(query_zh=q1, categories=['guides']),
+        RetrievalQuery(query_zh=q2, categories=['dining'])])
+    records = [
+        Evidence(id='S1', content='徐汇区游览路线', citations=[Citation(dataset_id='g', document='guide')],
+                 bindings=[EvidenceBinding(task_id='task_1', category='guides', query_zh=q1, dataset_id='g')]),
+        Evidence(id='S2', content='徐汇区餐厅地址', citations=[Citation(dataset_id='d', document='food')],
+                 bindings=[EvidenceBinding(task_id='task_2', category='dining', query_zh=q2, dataset_id='d')]),
+    ]
+    class Judge:
+        def __init__(self, decision):
+            self.decision = decision
+            self.calls = 0
+        async def structured(self, role, messages, schema):
+            self.calls += 1
+            return self.decision
+    intent = Obj(intent='multi_mix', output_language='zh', needs_clarification=False)
+    request = ChatRequest(query='徐汇区玩两天，再推荐附近餐厅')
+    # The auditor accidentally lists task_2's evidence (and a hallucinated ID) under task_1.
+    judge = Judge(EvidenceDecision(decision='allow', supported_tasks={
+        'task_1': ['S1', 'S2', 'S99'], 'task_2': ['S2']}))
+    outcome = asyncio.run(EvidenceGate(Settings(), judge).evaluate(request, intent, plan, records, [], []))
+    assert judge.calls == 1 and outcome.decision == 'proceed'
+    assert outcome.support == {'task_1': {'S1'}, 'task_2': {'S2'}}
+    assert outcome.debug['dropped_support_references']['task_1'] == ['S2', 'S99']
+    assert [s.id for s in outcome.sources] == ['S1', 'S2']
+    # If a task has no valid reference left, the audit result is mapped to
+    # insufficient_evidence (deterministic refusal), not unsupported_information.
+    judge = Judge(EvidenceDecision(decision='allow', supported_tasks={'task_1': ['S2'], 'task_2': ['S2']}))
+    outcome = asyncio.run(EvidenceGate(Settings(), judge).evaluate(request, intent, plan, records, [], []))
+    assert outcome.decision == 'refuse' and outcome.reason_code == 'insufficient_evidence'
+    assert outcome.debug['missing_tasks'] == ['task_1']
+    # Unknown rejected_evidence IDs are advisory noise, not a veto: drop them
+    # deterministically and keep the auditor's approval for the valid evidence.
+    judge = Judge(EvidenceDecision(decision='allow', supported_tasks={'task_1': ['S1'], 'task_2': ['S2']},
+                                   rejected_evidence=['S99']))
+    outcome = asyncio.run(EvidenceGate(Settings(), judge).evaluate(request, intent, plan, records, [], []))
+    assert outcome.decision == 'proceed' and outcome.debug['dropped_rejected_evidence'] == ['S99']
+    # A valid rejection still excludes that evidence from support.
+    judge = Judge(EvidenceDecision(decision='allow', supported_tasks={'task_1': ['S1'], 'task_2': ['S2']},
+                                   rejected_evidence=['S2']))
+    outcome = asyncio.run(EvidenceGate(Settings(), judge).evaluate(request, intent, plan, records, [], []))
+    assert outcome.decision == 'refuse' and outcome.reason_code == 'insufficient_evidence'
+
+
+def test_diagnostics_classifies_refusals_before_interruption_branch():
+    from core.diagnostics import classify
+    scope = [{'stage': 'scope_rule', 'reason': 'out_of_scope'},
+             {'stage': 'plan', 'structural_reason': 'out_of_scope', 'tasks': []}]
+    assert classify(scope, 'refuse', status='refuse', reason_code='out_of_scope')['category'] == 'legitimate_refusal'
+    audit = [{'stage': 'intent_parse', 'intent': 'doc_guide'},
+             {'stage': 'plan', 'tasks': [{'type': 'itinerary'}], 'structural_reason': None},
+             {'stage': 'routing', 'missing_datasets': []},
+             {'stage': 'retrieval', 'source_count': 5},
+             {'stage': 'audit', 'phase': 'llm', 'decision': 'deny', 'reason_code': 'insufficient_evidence'}]
+    result = classify(audit, 'refuse', status='refuse', reason_code='insufficient_evidence')
+    assert result['category'] == 'audit_false_rejection'
+
+
+def test_declined_services_are_not_treated_as_out_of_scope():
+    from agent.rag_intent_parser import filter_declined_scope
+    # The parser sometimes lists a service the user explicitly declined; that is
+    # a decision, not an out-of-scope demand, and must not refuse the whole turn.
+    assert filter_declined_scope(['行程路线规划（用户明确表示不要）', '实时排队情况'],
+                                 '想住外滩附近，不要排路线，给家酒店就好') == ['实时排队情况']
+    assert filter_declined_scope(['住宿安排'],
+                                 '南京路步行街 citywalk 怎么走？不用安排住宿') == []
+    # A genuine external request is kept when nothing similar was declined.
+    assert filter_declined_scope(['护照补办材料'], '上海博物馆几点开放') == ['护照补办材料']
+    # English declinations are handled the same way.
+    assert filter_declined_scope(['hotel booking'], "Plan a day in Pudong. I've already got a hotel.") == []
+
+
+def test_landmark_fact_mislabeled_heritage_routes_to_attractions():
+    from agent.travel_context import align_tasks
+    obj = ParsedIntent(intent='multi_mix', confidence=.9, reason='fixture',
+                       input_language='en', output_language='en',
+                       tasks=[IntentTask(type='fact', query_zh='外滩的历史沿革与介绍',
+                                         categories=['heritage'], request_evidence=['history'])])
+    align_tasks(obj, "Tell me about the Bund's history")
+    assert obj.tasks[0].categories == ['attractions']
+    culture = ParsedIntent(intent='multi_mix', confidence=.9, reason='fixture',
+                           input_language='en', output_language='en',
+                           tasks=[IntentTask(type='culture', query_zh='外滩的历史介绍',
+                                             categories=['heritage'], request_evidence=['history'])])
+    align_tasks(culture, "Tell me about the Bund's history")
+    assert culture.tasks[0].categories == ['attractions']
+    # Genuine intangible-heritage facts keep the heritage route.
+    she = ParsedIntent(intent='fact', confidence=.9, reason='fixture',
+                       input_language='zh', output_language='zh',
+                       tasks=[IntentTask(type='fact', query_zh='上海绒绣属于什么类别的非遗？',
+                                         categories=['heritage'], request_evidence=['上海绒绣'])])
+    align_tasks(she, '上海绒绣属于什么类别的非遗？')
+    assert she.tasks[0].categories == ['heritage']

@@ -17,6 +17,7 @@ from core.schemas import ChatRequest
 from core.sessions import SessionStore
 from agent.pipeline import TourismAgent,fallback_language,localized
 from core.timing import RequestMetrics,current_metrics
+from core.diagnostics import record as record_diagnosis
 
 
 def error_payload(error,lang):
@@ -83,16 +84,16 @@ def create_app(settings=None,agent=None):
             try:
                 await asyncio.wait_for(work(),timeout=metrics.remaining())
             except asyncio.TimeoutError:
-                metrics.outcome='request_timeout'
+                metrics.outcome='request_timeout';metrics.error_code='request_timeout'
                 await queue.put(('error',{**error_payload(ServiceError('request_timeout',504),lang),'http_status':504}))
             except ServiceError as error:
                 if metrics.expired():error=ServiceError('request_timeout',504)
-                metrics.outcome=error.code
+                metrics.outcome=error.code;metrics.error_code=error.code
                 await queue.put(('error',{**error_payload(error,lang),'http_status':error.status}))
             except asyncio.CancelledError:
-                metrics.outcome='client_cancelled';raise
+                metrics.outcome='client_cancelled';metrics.error_code='client_cancelled';raise
             except Exception:
-                metrics.outcome='internal_error'
+                metrics.outcome='internal_error';metrics.error_code='internal_error'
                 logging.getLogger(__name__).error('Agent unexpected internal error (details suppressed)')
                 await queue.put(('error',{**error_payload(ServiceError('internal_error'),lang),'http_status':500}))
             finally:
@@ -126,6 +127,9 @@ def create_app(settings=None,agent=None):
         finally:
             if not producer.done():producer.cancel()
             await asyncio.gather(producer,return_exceptions=True)
+            if settings.answer_debug_content:metrics.debug_query=True
+            try:record_diagnosis(metrics,body.query)
+            except Exception:logging.getLogger(__name__).warning('diagnostics_record_failed')
             try:
                 path=ROOT/'logs/request_timings.jsonl';path.parent.mkdir(parents=True,exist_ok=True)
                 with path.open('a',encoding='utf-8') as f:f.write(json.dumps({'query_sha256':hashlib.sha256(body.query.encode()).hexdigest(),**metrics.snapshot()},ensure_ascii=False)+'\n')

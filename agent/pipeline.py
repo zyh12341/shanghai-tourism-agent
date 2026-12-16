@@ -9,6 +9,7 @@ from pathlib import Path
 from core.schemas import ChatResult,QueryPlan,Constraints,IntentResult
 from core.config import ROOT
 from core.timing import current_metrics,RequestMetrics
+from core.diagnostics import trace,classify
 from core.retrieval_context import task_specs
 from core.answer_schemas import REFUSALS
 from core.llm_client import LLMClient, ServiceError
@@ -85,11 +86,24 @@ class TourismAgent:
         try:
             async for event,data in self._events(request,history):
                 if event=='final':
-                    metrics.outcome=(data.get('answer_result') or {}).get('status','clarify')
+                    ar=data.get('answer_result') or {}
+                    metrics.outcome=ar.get('status','clarify')
+                    metrics.final_status=metrics.outcome
+                    metrics.reason_code=ar.get('reason_code')
+                    trace('final',status=metrics.final_status,reason_code=metrics.reason_code,
+                          answer_language=ar.get('answer_language'))
                     data['metrics']=metrics.snapshot()
-                elif event=='interrupted':metrics.outcome='interrupted'
+                elif event=='interrupted':
+                    metrics.outcome='interrupted';metrics.final_status='interrupted'
+                    metrics.reason_code=data.get('reason_code')
+                    trace('final',status='interrupted',reason_code=metrics.reason_code,
+                          error_code=data.get('reason_code'))
+                elif event=='error':
+                    metrics.error_code=data.get('error',{}).get('code')
                 yield event,data
         finally:
+            metrics.diagnosis=classify(metrics.trace,metrics.outcome,status=metrics.final_status,
+                                       reason_code=metrics.reason_code,error_code=metrics.error_code)
             record={'query_sha256':hashlib.sha256(request.query.encode()).hexdigest(),**metrics.snapshot()}
             try:
                 path=ROOT/'logs/performance.jsonl';path.parent.mkdir(parents=True,exist_ok=True)
@@ -103,6 +117,8 @@ class TourismAgent:
         if getattr(self.answer_service,'native_stream',False):
             early=self.answer_service.guard.obvious_scope(request,None,None)
             if early=='out_of_scope':
+                trace('scope_rule',reason=early,rule='explicit_scope_rule')
+                trace('plan',phase='scope_rule',structural_reason=early,tasks=[])
                 lang=fallback_language(request)
                 input_lang='mixed' if re.search(r'[\u3400-\u9fff]',request.query) and re.search('[A-Za-z]',request.query) else lang
                 intent=IntentResult(intent='invalid',confidence=1,reason='Explicit service-scope rule',input_language=input_lang,output_language=lang,classification_mode='program_rule')
@@ -115,7 +131,17 @@ class TourismAgent:
             parsed_context=parsed.model_dump()
             if current_metrics.get():current_metrics.get().times['embedding_time']=parse_debug.get('retrieval_ms',0)/1000
             intent,plan=parsed.legacy(parse_debug['classification_mode'])
-            if parse_debug.get('fallback_reason') not in (None,'examples_disabled'):
+            raw_tasks=parsed_context.get('tasks') if isinstance(parsed_context,dict) else None
+            trace('intent_parse',mode=parse_debug.get('classification_mode'),intent=intent.intent,
+                  output_language=intent.output_language,needs_clarification=intent.needs_clarification,
+                  fallback_reason=parse_debug.get('fallback_reason'),examples_used=parse_debug.get('examples_used'),
+                  retrieval_ms=parse_debug.get('retrieval_ms'),
+                  structured_attempts=parse_debug.get('structured_attempts'),
+                  grounding_errors=parse_debug.get('grounding_errors'),
+                  tasks=[{'type':t.get('type'),'categories':t.get('categories'),'query_zh':t.get('query_zh')}
+                         for t in (raw_tasks or []) if isinstance(t,dict)],
+                  out_of_scope_requests=getattr(parsed,'out_of_scope_requests',None))
+            if parse_debug.get('fallback_reason') not in (None,'examples_disabled','grounding_sanitized'):
                 parse_warnings.append('intent_parser:'+parse_debug['fallback_reason'])
             if parsed.out_of_scope_requests:parse_warnings.append('out_of_scope_requests_not_retrieved')
         else:intent=await self.classifier.classify(request.query,history)
@@ -126,6 +152,9 @@ class TourismAgent:
             plan=await self.parser.parse(request.query,history,intent)
         if plan:plan.task_ids=[t.id for t in task_specs(plan)]
         structural_reason=self.answer_service.guard.structural_reason(intent,plan,request)
+        trace('plan',tasks=[{'id':t.id,'type':t.type,'categories':t.categories,'query_zh':t.query_zh} for t in task_specs(plan)] if plan else [],
+              constraints=plan.constraints.model_dump(exclude_defaults=True) if plan else {},
+              structural_reason=structural_reason,needs_clarification=bool((plan and plan.needs_clarification) or intent.needs_clarification))
         if structural_reason or intent.intent=='invalid' or intent.needs_clarification or (plan and (plan.needs_clarification or plan.out_of_scope_requests)):
             outcome=await self.answer_service.precheck(request,intent,plan,history,parse_warnings,parsed_context)
             if outcome.decision=='clarify':
@@ -147,12 +176,20 @@ class TourismAgent:
         try:sources,warnings=await self.retriever.retrieve(plan)
         finally:
             if current_metrics.get():current_metrics.get().times['dify_time']+=time.perf_counter()-dify_start
+        metrics=current_metrics.get()
+        if metrics is not None and not any(entry.get('stage')=='retrieval' for entry in metrics.trace):
+            trace('retrieval',source_count=len(sources),warnings=list(warnings or []))
         warnings=parse_warnings+warnings
         if getattr(self.answer_service,'native_stream',False):
             yield 'status',{'stage':'evidence_audit','output_language':intent.output_language}
             all_sources={s.id:s for s in sources};displayed={}
-            async for event,data in self.answer_service.answer_events(request,intent,plan,sources,history,warnings,parsed_context):
-                if event=='paragraph':
+            async for event,data in self.answer_service.answer_events(request,intent,plan,sources,history,warnings,parsed_context,retriever=self.retriever):
+                if event=='retrieval_update':
+                    sources,warnings=data
+                    all_sources={s.id:s for s in sources}
+                    if displayed:
+                        yield 'sources',{'sources':[s.model_dump() for s in displayed.values()],'warnings':warnings}
+                elif event=='paragraph':
                     for sid in data['source_ids']:
                         if sid in all_sources and sid not in displayed:
                             displayed[sid]=all_sources[sid]
@@ -166,7 +203,7 @@ class TourismAgent:
                         yield 'sources',{'sources':[],'warnings':warnings}
                         yield 'delta',{'text':final.answer}
                     result=ChatResult(answer=final.answer,original_query=request.query,intent=intent,plan=plan,sources=approved,warnings=warnings,mode=self.s.mode,
-                                      answer_result={**final.model_dump(),'validation_mode':'pre_audit_and_paragraph_rules'})
+                                      answer_result={**final.model_dump(),'validation_mode':'pre_audit_light_program_checks'})
                     yield 'final',result.model_dump()
                 elif event=='clarify':
                     plan.needs_clarification=True;plan.clarification=data

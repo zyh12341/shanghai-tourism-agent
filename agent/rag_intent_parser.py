@@ -87,6 +87,35 @@ def enforce_service_scope(result):
     return result
 
 
+_DECLINE_MARKERS = re.compile(r'不要|不用|不必|无需|不需要|不排|不安排|别排|别安排|取消|已有|已经|已订|订好|don.?t|no need|not need|already', re.I)
+_DECLINED_SERVICE = re.compile(
+    r'(?:不要|不用|不必|无需|不需要|不排|不安排|别排|别安排|取消)[^。！？!?]{0,12}(?:行程|路线|规划|住宿|订房|酒店预订)'
+    r'|(?:行程|路线|规划|住宿|订房|酒店预订)[^。！？!?]{0,12}(?:不要|不用|不必|无需|不需要|不安排|取消|已有|已经|订好|已订)'
+    r'|(?:don.?t|no need|not need|without|already)[^.!?]{0,24}(?:itinerary|route|planning|accommodation|hotel)'
+    r'|(?:itinerary|route|planning|accommodation|hotel)[^.!?]{0,24}(?:don.?t|no need|not need|without|already)', re.I)
+
+
+def filter_declined_scope(requests, query, history=()):
+    """Drop out-of-scope labels that only restate an explicitly declined service.
+
+    "不要排路线" / "不用安排住宿" are decisions, not out-of-scope demands: the parser
+    already avoids creating those tasks, but it also tends to list them under
+    out_of_scope_requests, which makes AnswerGuard refuse the whole turn. Genuine
+    external requests (passport paperwork, live queue times, other cities) are kept.
+    """
+    context = query + '\n' + '\n'.join(m['content'] for m in list(history)[-4:] if m.get('role') == 'user')
+    declined_service = bool(_DECLINED_SERVICE.search(context))
+    kept = []
+    for item in requests or []:
+        text = str(item)
+        if _DECLINE_MARKERS.search(text):
+            continue
+        if declined_service and re.search(r'行程|路线|规划|住宿|订房|酒店预订|itinerary|route|planning|accommodation|hotel booking', text, re.I):
+            continue
+        kept.append(text)
+    return list(dict.fromkeys(kept))[:6]
+
+
 class RAGIntentParser:
     def __init__(self, settings, llm, index=None, use_examples=None):
         self.s=settings;self.llm=llm
@@ -120,6 +149,7 @@ class RAGIntentParser:
                 if exc.code!='llm_schema_invalid':raise
                 break  # client already made its bounded JSON-repair attempt
             result=enforce_service_scope(result)
+            result.out_of_scope_requests=filter_declined_scope(result.out_of_scope_requests,query,history)
             if result.tasks:
                 context='\n'.join([query]+[m['content'] for m in history if m.get('role')=='user'])
                 normalization_notes.extend(preserve_time_precision(result.constraints,result.constraint_evidence,context))
@@ -138,7 +168,7 @@ class RAGIntentParser:
         elif errors:
             # Preserve independently grounded tasks rather than silently losing all work.
             context='\n'.join([query]+[m['content'] for m in history if m.get('role')=='user'])
-            result.tasks=[t for t in result.tasks if all(e.strip() and e in context for e in t.request_evidence)]
+            result.tasks=[t for t in result.tasks if t.request_evidence and all(e.strip() and e in context for e in t.request_evidence)]
             result.entities=[e for e in result.entities if result.entity_evidence.get(e) and result.entity_evidence[e] in context]
             result.entity_evidence={e:result.entity_evidence[e] for e in result.entities}
             defaults=Constraints().model_dump()
@@ -146,9 +176,15 @@ class RAGIntentParser:
                 evidence=result.constraint_evidence.get(field,'')
                 if value not in (None,[],{},'') and (not evidence.strip() or evidence not in context):
                     setattr(result.constraints,field,defaults[field]);result.constraint_evidence.pop(field,None)
-            result.intent_uncertain=True;result.needs_clarification=True
-            result.clarification='请确认你的具体需求和限制条件。' if desired=='zh' else 'Please confirm the exact requests and constraints.'
-            debug['fallback_reason']='grounding_clarification'
+            result.intent_uncertain=True
+            if result.tasks and result.intent!='invalid' and not result.needs_clarification:
+                # A stray ungrounded entity/constraint can be dropped deterministically;
+                # it must not turn an otherwise valid, grounded request into a clarification.
+                debug['fallback_reason']='grounding_sanitized'
+            else:
+                result.needs_clarification=True
+                result.clarification='请确认你的具体需求和限制条件。' if desired=='zh' else 'Please confirm the exact requests and constraints.'
+                debug['fallback_reason']='grounding_clarification'
         result.input_language=language(query);result.output_language=desired
         if result.needs_clarification and not result.tasks:result.intent_uncertain=True
         if result.intent_uncertain and not result.tasks:result.needs_clarification=True

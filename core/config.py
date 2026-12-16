@@ -50,7 +50,7 @@ class Settings:
     answer_mode: str = 'fast'
     evidence_audit_model: str = 'claude-opus-5-5'
     evidence_audit_temperature: float = 0
-    evidence_audit_max_tokens: int = 650
+    evidence_audit_max_tokens: int = 1200
     evidence_audit_timeout: float = 45
     llm_max_concurrency: int = 2
     llm_queue_timeout: float = 25
@@ -58,6 +58,14 @@ class Settings:
     stream_include_usage: bool = True
     stream_max_paragraph_chars: int = 1800
     dify_concurrency: int = 3
+    dify_timeout: float = 20
+    answer_max_sources: int = 24
+    dify_catalog_expand: bool = True
+    dify_catalog_path: str = str(ROOT/'.cache/dify_catalog.json')
+    dify_catalog_ttl_days: int = 14
+    dify_detail_entities: int = 4
+    dify_detail_blocks: int = 3
+    web_supplement_timeout: float = 8
     reasoning_effort: str = ''
     thinking_mode: str = ''
     send_temperature: bool = True
@@ -117,7 +125,7 @@ class Settings:
             answer_mode=get('ANSWER_MODE','fast'),
             evidence_audit_model=get('EVIDENCE_AUDIT_MODEL',cls.evidence_audit_model),
             evidence_audit_temperature=float(get('EVIDENCE_AUDIT_TEMPERATURE','0')),
-            evidence_audit_max_tokens=int(get('EVIDENCE_AUDIT_MAX_TOKENS','650')),
+            evidence_audit_max_tokens=int(get('EVIDENCE_AUDIT_MAX_TOKENS','1200')),
             evidence_audit_timeout=float(get('EVIDENCE_AUDIT_TIMEOUT_SECONDS','45')),
             llm_max_concurrency=int(get('LLM_MAX_CONCURRENCY','2')),
             llm_queue_timeout=float(get('LLM_QUEUE_TIMEOUT_SECONDS','25')),
@@ -125,6 +133,14 @@ class Settings:
             stream_include_usage=flag('LLM_STREAM_INCLUDE_USAGE',True),
             stream_max_paragraph_chars=int(get('STREAM_MAX_PARAGRAPH_CHARS','1800')),
             dify_concurrency=int(get('DIFY_CONCURRENCY','3')),
+            dify_timeout=float(get('DIFY_TIMEOUT_SECONDS','20')),
+            answer_max_sources=int(get('ANSWER_MAX_SOURCES','24')),
+            dify_catalog_expand=flag('DIFY_CATALOG_EXPAND',True),
+            dify_catalog_path=get('DIFY_CATALOG_PATH',cls.dify_catalog_path),
+            dify_catalog_ttl_days=int(get('DIFY_CATALOG_TTL_DAYS','14')),
+            dify_detail_entities=int(get('DIFY_DETAIL_ENTITIES','4')),
+            dify_detail_blocks=int(get('DIFY_DETAIL_BLOCKS','3')),
+            web_supplement_timeout=float(get('WEB_SUPPLEMENT_TIMEOUT_SECONDS','8')),
             reasoning_effort=get('LLM_REASONING_EFFORT'),thinking_mode=get('LLM_THINKING_MODE'),
             send_temperature=flag('LLM_SEND_TEMPERATURE', True), send_max_tokens=flag('LLM_SEND_MAX_TOKENS', True),
             timeout=float(get('UPSTREAM_TIMEOUT_SECONDS', '90')),
@@ -151,8 +167,10 @@ class Settings:
         if s.classifier_mode not in ('llm','rag_llm','local','hybrid'):raise ValueError('Invalid intent classifier mode')
         if s.answer_mode not in ('fast','strict') or not 1<=s.llm_max_concurrency<=8 or not 1<=s.dify_concurrency<=8:
             raise ValueError('Invalid answer mode or concurrency')
-        if min(s.llm_queue_timeout,s.request_timeout,s.evidence_audit_timeout,s.evidence_audit_max_tokens,s.stream_max_paragraph_chars)<=0:
+        if min(s.llm_queue_timeout,s.request_timeout,s.evidence_audit_timeout,s.evidence_audit_max_tokens,s.stream_max_paragraph_chars,s.answer_max_sources,s.dify_detail_entities,s.dify_detail_blocks,s.web_supplement_timeout)<=0:
             raise ValueError('Invalid answer budget')
+        if not 6<=s.answer_max_sources<=60:
+            raise ValueError('Invalid answer_max_sources')
         if min(s.generation_timeout,s.answer_guard_timeout,s.answer_review_timeout)<=0 or not 0<=s.generation_temperature<=2 or s.answer_max_evidence_chars<=0:
             raise ValueError('Invalid final answer parameters')
         if not 1<=s.intent_example_k<=6 or not s.intent_example_k<=s.intent_recall_k<=50 or not -1<=s.intent_min_score<=1 or not 0<=s.intent_mmr_lambda<=1:

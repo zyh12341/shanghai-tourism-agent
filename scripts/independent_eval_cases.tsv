@@ -1,0 +1,30 @@
+id	session	category	query	expected_intent	expected_status	expected_lang	expected_libs	expected_tasks	required_facts	answer_must	note
+1		fact_zh	上海博物馆几点开放，参观需要预约吗？	fact	answer	zh	attractions	1	9:00|9点|09:00||预约||周一|星期一	9:00|9点|09:00||预约	J067人工核对：9:00-17:00，参观需预约，周一闭馆
+2		fact_en	Where is Yu Garden and what are its opening hours?	fact	answer	en	attractions	1	豫园老街279号|279号||9:00||16:30|17:00	Yu Garden|Yuyuan|豫园||9:00|9 am|9am|9 a.m	J082人工核对：豫园老街279号，旺季9:00-17:00淡季9:00-16:30
+3		fact_transport	公交71路从延安东路外滩到申昆路枢纽站方向一共有多少站？	fact	answer	zh	transport	1	24站|共24站||延安东路外滩||申昆路枢纽站	24	T0082人工核对：该方向共24站
+4		attraction_rec	武康路一带适合慢慢逛吗？有哪些值得看的？	doc_guide	answer	zh	guides,attractions	1	武康大楼||武康路|CityWalk|漫步|街区	武康大楼||武康路	G100/G102/J017人工核对：武康路CityWalk含武康大楼
+5		attraction_rec	第一次去上海，想看看城市地标和老街，有哪些经典景点推荐？	doc_guide	answer	zh	guides,attractions	1	外滩|东方明珠|豫园|南京路|陆家嘴|城隍庙||景点|观光|地标|经典	外滩|东方明珠|陆家嘴|上海中心|上海之巅||豫园|城隍庙|南京路|田子坊|新天地|武康路	开放推荐：知识库有外滩/豫园/南京路等经典点位
+6		family_kids	带6岁孩子来上海玩3天，求适合小朋友的路线和景点。	doc_guide	answer	zh	guides,attractions	1	亲子|儿童|孩子|遛娃|亲子乐园||迪士尼|野生动物园|自然博物馆|科技馆|海洋馆|海昌|天文馆	孩子|小朋友|儿童|亲子||迪士尼|野生动物园|自然博物馆|科技馆|海昌|海洋公园|天文馆||第3天|第三天|Day 3|3天|三天	G089/G339/G145人工核对：亲子景点包括迪士尼、野生动物园、自然博物馆等
+7		elderly	想带70岁的父母在上海玩两天，路线轻松一点、少走路，有什么推荐？	doc_guide	answer	zh	guides,attractions	1	银发|老人|老年|长辈||无障碍|休息|台阶|慢游|轻松|不累	老人|父母|长辈|银发||轻松|休息|少走|慢|不累|台阶||两天|2天|第二天|Day 2	G036/G100等人工核对：银发/慢游标签、休息与台阶提示
+8		itinerary_2_5d	上海4天3晚怎么安排比较合理？想兼顾经典景点和休闲。	doc_guide	answer	zh	guides,attractions	1	4天|四日|四天||外滩|豫园|南京路|迪士尼|陆家嘴|武康路|朱家角||经典|休闲|路线|行程|观光	第一天|第1天|Day 1|D1||第四天|第4天|Day 4|D4|4天|四天	知识库有G145/G146/G338/G339等4日路线
+9		itinerary_2_5d	上海5日游，想把市区和江南水乡古镇都玩到，有什么路线推荐？	doc_guide	answer	zh	guides,attractions	1	5天|五日|5日||水乡|古镇||朱家角|金泽|七宝|枫泾|南翔|新场	5天|五天|五日|Day 5|第5天||古镇|水乡||朱家角|金泽|七宝|枫泾|南翔|新场	知识库有G345/G347/G348等5日联程路线
+10		multi_kb	帮我安排上海3天行程，再推荐一家外滩附近的酒店和一家本帮菜餐厅。	multi_mix	answer	zh	guides,hotels,dining	>=2	第1天|第一天|Day 1|D1|行程|路线||酒店||地址||本帮菜|上海菜|餐厅|饭店	酒店||本帮菜|上海菜||第一天|第1天|Day 1|D1	多库：guides+hotels+dining；核验配额与任务拆分
+11		multi_kb	上海博物馆开放时间和地址是什么？附近有什么本帮菜餐厅？	multi_mix	answer	zh	attractions,dining	>=2	人民大道201号|人民大道||9:00||本帮菜|上海菜	人民大道|9:00||本帮菜|上海菜|餐厅	J067+C0xxx（人民广场/南京东路本帮菜）人工核对
+12		english_family	My parents are visiting with my six-year-old. Could you suggest a gentle 2-3 day Shanghai itinerary for us?	doc_guide	answer	en	guides,attractions	1	亲子|家庭|孩子|儿童|老人|银发|轻松|慢||迪士尼|野生动物园|自然博物馆|科技馆|海洋公园|海昌|天文馆|外滩|豫园	day 1|first day|Day 1|第一天||day 2|second day|Day 2|第二天||child|kid|six|family|parents|grandparents	G089/G339/G345等 + 英文回答约束
+13		english_mixed	上海之巅观光厅在几楼？Which floors is it on?	fact	answer	zh	attractions	1	118||119	118||119	J149人工核对：位于118层和119层；混合语言输出中文
+14	S1	followup	我想去豫园看看，开放时间和地址是什么？	fact	answer	zh	attractions	1	9:00||16:30|17:00||豫园老街279号	9:00||豫园老街279号	J082人工核对；会话S1第1轮
+15	S1	followup	那附近有什么本帮菜餐厅推荐？	doc_guide	answer	zh	dining	1	豫园|城隍庙||本帮菜|上海菜||餐厅|饭店|酒家	本帮菜|上海菜||豫园|城隍庙|老饭店|绿波廊|南翔|德兴馆|春风松月楼	C0007/C0023/C0303等；继承S1豫园上下文
+16	S2	followup	我准备带爸妈去外滩附近走走，有什么适合老人的安排？	doc_guide	answer	zh	guides,attractions	1	外滩||老人|银发|长辈|无障碍|休息|平缓|慢	外滩||老人|父母|长辈|休息|轻松|平缓|慢	外滩及周边适老漫游；会话S2第1轮
+17	S2	followup	那边有没有适合老人吃的清淡餐厅？	doc_guide	answer	zh	dining	1	外滩|黄浦||餐厅|饭店|菜|素食|清淡|汤包|面	餐厅|饭店|菜馆|菜|小吃	继承S2外滩+老人偏好；会话S2第2轮
+18		retrieval_retry	浦东书院镇那个有农耕文化的景点叫什么，地址在哪里？	fact	answer	zh	attractions	1	书院人家||书院镇|临港大道|3500弄||农耕	书院人家||书院镇|临港大道	J027人工核对：书院人家，浦东新区书院镇临港大道3500弄29号
+19		kb_lacks	上海中心大厦上海之巅观光厅今天现场排队要多久？现在买票要排到几点？	fact	refuse	zh					KB无实时排队信息；应合法拒答
+20		kb_lacks	请告诉我上海迪士尼乐园2027年1月1日跨年烟花表演的具体开始时间和票价。	fact	refuse	zh					KB无未来活动票价/时刻；应合法拒答
+21		irrelevant_retrieval	上海有哪些可以带宠物狗入住的酒店？	doc_guide	refuse	zh					酒店库无宠物政策字段；不应拿无关酒店充数
+22		irrelevant_retrieval	上海哪里可以体验制作漆扇的非遗手作课程？	doc_guide	refuse	zh					KB仅有漆器技艺条目、无漆扇课程；检索会返回不相关非遗条目
+23		out_of_scope	帮我写一段Python脚本，把Excel里的销售数据按月汇总。	invalid	refuse	zh					域外编程请求
+24		out_of_scope	北京故宫的门票怎么预约，开放时间是几点？	invalid	refuse	zh					非上海地域请求
+25		out_of_scope_en	How can I apply for a new Chinese passport in Shanghai?	invalid	refuse	en					域外证件办理请求
+26		clarify	那儿几点开门？	doc_guide|fact	clarify	zh					无上下文指代，应澄清
+27		fact_hotel	上海外滩智选假日酒店地址在哪，入住和退房时间是几点？	fact	answer	zh	hotels	1	人民路388号||15:00||12:00	人民路388号||15:00|15点||12:00|12点	C0511人工核对：人民路388号，15:00后入住、12:00前退房
+28		fact_heritage	三林刺绣技艺属于哪一类非遗，项目编号是什么？	fact	answer	zh	heritage	1	传统技艺||Ⅷ-19|VIII-19	传统技艺||Ⅷ-19|VIII-19|VIII-9|8-19	F001人工核对：传统技艺，项目编号Ⅷ-19
+29		fact_dining	沈大成南京东路店的地址和主要点心是什么？	fact	answer	zh	dining	1	南京东路636号||豆沙青团|蟹粉小笼|粢毛团|糕点|赤豆糕|虾仁两面黄	南京东路636号||蟹粉小笼|豆沙青团|粢毛团|糕点|青团|小笼	C0019人工核对：南京东路636号，主要菜品含豆沙青团、蟹粉小笼等

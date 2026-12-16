@@ -87,11 +87,12 @@ def test_unrequested_hotel_and_duration_are_rejected():
     assert any('unrequested_hotel' in e for e in errors) and 'unsupported_query_duration' in errors
 
 
-def test_repair_exhausted_clarifies_but_preserves_grounded_tasks():
+def test_repair_exhausted_sanitizes_without_forcing_clarification():
     q='查这个展馆的预约规定。'
     bad=parsed(q,entities=['未知复制地点'],entity_evidence={'未知复制地点':'不在原文'})
-    out=run(RAGIntentParser(Settings(),FixtureLLM([bad]),use_examples=False).parse(q,[]))
-    assert out.needs_clarification and out.intent_uncertain and len(out.tasks)==1 and not out.entities
+    out,debug=run(RAGIntentParser(Settings(),FixtureLLM([bad]),use_examples=False).parse_with_debug(q,[]))
+    assert not out.needs_clarification and out.intent_uncertain and len(out.tasks)==1 and not out.entities
+    assert debug['fallback_reason']=='grounding_sanitized' and debug['grounding_errors']
 
 
 def test_invalid_label_with_recognized_task_is_not_silently_discarded():
@@ -266,7 +267,7 @@ def test_partial_grounding_failure_does_not_discard_valid_constraints():
     bad=parsed(q,intent='doc_guide',entities=['案例里的地点'],entity_evidence={'案例里的地点':'没有这个原文'},
                constraints={'duration_days':3,'companions':['父母']},constraint_evidence={'duration_days':'三天','companions':'爸妈'})
     out=run(RAGIntentParser(Settings(),FixtureLLM([bad]),use_examples=False).parse(q,[]))
-    assert out.needs_clarification and out.constraints.duration_days==3 and out.constraints.companions==['父母']
+    assert not out.needs_clarification and out.constraints.duration_days==3 and out.constraints.companions==['父母']
     assert not out.entities and len(out.tasks)==1
 
 

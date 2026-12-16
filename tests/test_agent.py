@@ -117,6 +117,37 @@ def test_dify_chinese_queries_deduplicate_and_citations():
     assert seen[0]['retrieval_model']['top_k']==8
 
 
+def test_catalog_entities_get_fair_round_robin_lanes():
+    def handle(r):
+        return httpx.Response(200,json={'records':[
+            {'score':0.9,'segment':{'id':'seg1','content':'G1｜豫园路线一\n模拟证据','document':{'id':'doc1','name':'guides'}}},
+            {'score':0.8,'segment':{'id':'seg2','content':'G2｜豫园路线二\n模拟证据','document':{'id':'doc2','name':'guides'}}}]})
+    class Catalog:
+        def has_dataset(self, dataset_id): return dataset_id=='G'
+        def expand(self, query, category, dataset_id, dify_entities=None, top_entities=4, max_blocks=3):
+            rows=[]
+            for entity_id in ['G1','G2','G3','G4','G5','G6','G7','G8']:
+                rows.append({'dataset_id':dataset_id,'entity_id':entity_id,'title':entity_id,'url':'',
+                             'document_id':'doc-'+entity_id,'document':'guides','layer':'index',
+                             'section':'','text':f'索引 {entity_id} 豫园可逛点位','score':1.0})
+                for n in range(1,4):
+                    rows.append({'dataset_id':dataset_id,'entity_id':entity_id,'title':entity_id,'url':'',
+                                 'document_id':'doc-'+entity_id,'document':'guides','layer':'detail',
+                                 'section':f'段{n}','text':f'{entity_id} 豫园段{n}','score':1.0})
+            return rows
+    async def check():
+        s=Settings(dify_base_url='https://dify.example/v1',dify_api_key='test',datasets={'guides':'G'})
+        client=DifyRetriever(s,httpx.MockTransport(handle),catalog=Catalog())
+        try:
+            plan=QueryPlan(constraints=Constraints(),retrieval_queries=[RetrievalQuery(query_zh='豫园怎么逛',categories=['guides'])])
+            result,_=await client.retrieve(plan)
+            entities={c.metadata.get('entity_id') for item in result for c in item.citations}
+            assert 'G8' in entities
+            assert len(result)<=s.answer_max_sources
+        finally: await client.close()
+    run(check())
+
+
 class ScriptedLLM:
     def __init__(self,kind='doc_guide'): self.calls=[]; self.kind=kind
     async def structured(self,role,messages,schema):

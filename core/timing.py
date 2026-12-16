@@ -24,6 +24,12 @@ class RequestMetrics:
     event_loop_max_lag: float = 0
     schema_repair_count: int = 0
     structured_invocations: dict = field(default_factory=dict)
+    trace: list = field(default_factory=list)
+    diagnosis: dict = field(default_factory=dict)
+    final_status: str = None
+    reason_code: str = None
+    error_code: str = None
+    debug_query: bool = False
 
     def remaining(self):
         return max(0.001, self.budget - (time.perf_counter() - self.started))
@@ -53,4 +59,5 @@ class RequestMetrics:
                 'total_time': time.perf_counter() - self.started, 'llm_call_count': len(self.calls),
                 'prompt_tokens': sum(c.get('prompt_tokens', 0) or 0 for c in self.calls) if self.calls and all(c.get('prompt_tokens') is not None for c in self.calls) else None,
                 'output_tokens': sum(c.get('completion_tokens', 0) or 0 for c in self.calls) if self.calls and all(c.get('completion_tokens') is not None for c in self.calls) else None,
+                'diagnosis': self.diagnosis,
                 'calls': self.calls, 'outcome': self.outcome}

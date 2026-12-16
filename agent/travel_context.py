@@ -85,6 +85,14 @@ def align_tasks(result, query):
         if task.type in ('itinerary','attraction') and re.search(
                 r'怎么逛|怎么玩|附近|周边|走走|漫步|散步|路线|行程|city\s*walk|explore|around|walk',query,re.I):
             task.categories = list(dict.fromkeys(['guides','attractions'] + task.categories))[:5]
+        # The heritage dataset holds intangible-heritage items (非遗名录/技艺),
+        # not landmark history.  A landmark fact query mislabeled heritage-only
+        # would never reach the attractions KB, so route it back unless the
+        # task text actually refers to intangible heritage.
+        if task.type in ('fact', 'culture') and task.categories == ['heritage'] and not re.search(
+                r'非遗|非物质|技艺|项目|名录|传承|手作|工序|民俗|节庆|曲艺|戏曲|杂技|传说|习俗',
+                task.query_zh):
+            task.categories = ['attractions']
     types = {t.type for t in result.tasks}
     services = types.intersection({'hotel','dining'})
     if services and (len(services)>1 or types.intersection({'itinerary','attraction','fact','culture'})):
