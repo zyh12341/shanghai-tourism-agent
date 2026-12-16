@@ -127,7 +127,7 @@ class Settings:
             timeout=float(get('UPSTREAM_TIMEOUT_SECONDS', '90')),
             llm_min_interval=float(get('LLM_MIN_INTERVAL_SECONDS', '2')),
             dify_base_url=base_url(get('DIFY_BASE_URL')), dify_api_key=get('DIFY_DATASET_API_KEY'),
-            datasets={k: get('DIFY_DATASET_' + k.upper()) for k in ['attractions', 'guides', 'hotels', 'dining', 'transport']},
+            datasets={k: get('DIFY_DATASET_' + k.upper()) for k in ['attractions', 'guides', 'hotels', 'dining', 'transport', 'heritage']},
             dify_top_k=int(get('DIFY_TOP_K', '8')), dify_score=float(get('DIFY_SCORE_THRESHOLD', '0.3')),
             dify_search_method=get('DIFY_SEARCH_METHOD', 'hybrid_search'),
             dify_rerank_model=get('DIFY_RERANK_MODEL'), dify_rerank_provider=get('DIFY_RERANK_PROVIDER'),

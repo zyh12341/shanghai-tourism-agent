@@ -33,18 +33,27 @@ async function main(){
    if(await evaluate("document.getElementById('send')?.disabled===false")) break;
    await delay(70);
   }
-  assert.ok(await evaluate("document.querySelector('#health').textContent.includes('Offline')"));
+  assert.ok(await evaluate("document.querySelector('#health').dataset.mode==='offline'"));
   const capture=async name=>fs.writeFileSync(path.join(root,'docs',name+'.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  if(await evaluate("document.documentElement.lang==='en'")) await evaluate("document.getElementById('locale').click()");
+  assert.ok(await evaluate("document.title.includes('上海漫游')"));
   await capture('home');
+  await evaluate("document.getElementById('locale').click()");
+  assert.ok(await evaluate("document.documentElement.lang==='en' && document.title.includes('Shanghai Guide')"));
+  await capture('english');
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
   await capture('mobile');
   for (const i of [0,2]){
+   await evaluate("document.getElementById('locale').click()");
    await evaluate("document.querySelectorAll('nav button')["+i+"].click();document.querySelector('#send').click()");
    for(let n=0;n<100;n++){
-    if(await evaluate("document.querySelector('#progress')?.textContent.includes('Completed')")) break;
+    if(await evaluate("document.querySelector('#progress')?.dataset.en==='Completed'")) break;
     await delay(50);
    }
+   await evaluate("document.querySelector('#sources summary').click()");
+   assert.ok(await evaluate("document.querySelector('#sources details').open"));
+   if(i===0) assert.ok(await evaluate("document.querySelector('#answer').textContent.includes('复兴岛')"));
    assert.ok(await evaluate("document.querySelector('#sources a')?.href.startsWith('https://www.shanghai.gov.cn/')"));
   }
   assert.ok(await evaluate("document.querySelectorAll('.turn').length===2 && document.querySelector('#answer').textContent.includes('8 km')"));
@@ -59,7 +68,7 @@ async function main(){
   if(await evaluate("!document.getElementById('send')?.disabled && document.readyState==='complete' && Boolean(document.getElementById('send'))"))break;
   await delay(50);
  }
- await evaluate("document.getElementById('send').click(); true");
+ await evaluate("if(document.documentElement.lang!=='en')document.getElementById('locale').click();document.getElementById('send').click(); true");
  const start=performance.now(),samples=[];let aborted=false;
  for(let n=0;n<1000;n++){
   const state=await evaluate("({length:document.getElementById('answer').textContent.length,progress:document.getElementById('progress').textContent,completion:document.getElementById('completion').textContent,sources:document.getElementById('sources').children.length,answer:document.getElementById('answer').textContent})");

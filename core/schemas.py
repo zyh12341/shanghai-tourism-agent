@@ -4,7 +4,7 @@ import re
 from typing import Literal, Optional
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
-Category = Literal['attractions', 'guides', 'hotels', 'dining', 'transport']
+Category = Literal['attractions', 'guides', 'hotels', 'dining', 'transport', 'heritage']
 Intent = Literal['fact', 'doc_guide', 'multi_mix', 'invalid']
 
 
@@ -77,7 +77,7 @@ class RetrievalQuery(StrictModel):
 
 
 class RetrievalTask(RetrievalQuery):
-    type: Literal['fact', 'itinerary', 'attraction', 'hotel', 'dining', 'transport', 'culture']
+    type: Literal['fact', 'itinerary', 'attraction', 'hotel', 'dining', 'transport', 'heritage', 'culture']
     request_evidence: list[str] = Field(min_length=1, max_length=6)
 
     @field_validator('type',mode='before')

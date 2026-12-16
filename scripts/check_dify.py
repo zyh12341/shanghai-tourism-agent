@@ -18,12 +18,12 @@ async def main(category):
         print(json.dumps({'status':'not_run','missing':missing,'dify_tested':False}));return
     c=DifyRetriever(s)
     try:
-        sources,warnings=await c.retrieve(QueryPlan(constraints=Constraints(),retrieval_queries=[RetrievalQuery(query_zh='上海旅游相关资料',categories=[category])]))
+        sources,warnings=await c.retrieve(QueryPlan(constraints=Constraints(),retrieval_queries=[RetrievalQuery(query_zh='上海绒绣' if category=='heritage' else '上海旅游相关资料',categories=[category])]))
         print(json.dumps({'status':'passed','matched_chunks':len(sources),'warnings':warnings,'empty':not sources}))
     except ServiceError as e: print(json.dumps({'status':'failed','code':e.code}))
     finally: await c.close()
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--category',choices=['attractions','guides','hotels','dining','transport'],default='guides')
+    p=argparse.ArgumentParser();p.add_argument('--category',choices=['attractions','guides','hotels','dining','transport','heritage'],default='guides')
     asyncio.run(main(p.parse_args().category))

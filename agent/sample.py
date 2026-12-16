@@ -5,6 +5,7 @@ from core.retrieval_context import task_specs
 from core.schemas import Citation, Evidence, EvidenceBinding
 
 CITY = "https://www.shanghai.gov.cn/nw17239/"
+EN_TITLES = {"杨浦": "Two days in Yangpu", "金山": "Jinshan with kids", "浦东": "A park walk in Pudong"}
 ROUTES = [
     ("杨浦 · 两日漫游", "杨浦|复兴岛|巧克力|yangpu|fuxing|chocolate",
      "第一天，从复兴岛公园出发，到珍得巧克力剧场，再去上海国际时尚中心、敦煌当代美术馆、长阳创谷，最后到秦皇岛路游船码头。\n\n第二天，从中国近现代新闻出版博物馆出发，经过荣庆堂、大学路步行街和江湾体育场，到杨浦区文化艺术中心。两天共 11 站，想走得轻松些可以减少停靠点。",
@@ -67,7 +68,7 @@ class DemoAgent:
         yield "status", {"stage": "retrieve_chinese_queries"}
         sources = [source(row, 1, []).model_dump()] if row else []
         if row:
-            answer = ("Route excerpt · " if en else "线路节选 · ") + row[0] + " [S1]\n\n" + row[3 if en else 2]
+            answer = ("Route excerpt · " + EN_TITLES[row[0][:2]] if en else "线路节选 · " + row[0]) + " [S1]\n\n" + row[3 if en else 2]
         else:
             answer = ("Choose a sample route in Yangpu, Jinshan or Pudong." if en else
                       "离线演示只收录了三条路线。可以试试杨浦两日游、金山亲子游或浦东公园漫步。")

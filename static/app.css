@@ -19,3 +19,23 @@ article,.question,details{white-space:pre-wrap;overflow-wrap:anywhere}article{ma
 details{padding:10px 14px;margin:6px 0;border-radius:10px;background:#eef1eb;font-size:14px}summary{cursor:pointer}a{color:#146059}
 .turn{padding-bottom:14px;border-bottom:1px solid #ddd}.copy{font-size:13px;padding:4px 10px}
 @media(max-width:760px){header small{display:none}header{padding:14px 0}strong{font-size:17px}#reset{font-size:12px;padding:6px}.poster{height:220px}svg{width:100%;height:auto;max-height:145px}.poster div{padding:14px 18px}.poster p{font-size:13px;max-width:55%}h1{margin:4px 0;font-size:30px}nav{grid-template-columns:1fr;gap:6px}nav button{padding:10px;font-size:14px}i{display:inline;margin-right:14px}h2{margin:14px 0 6px}footer{padding-top:6px}aside{font-size:11px}form{padding:10px}}
+#locale{margin-left:auto;border:none;background:transparent;text-decoration:underline;text-underline-offset:4px}
+#reset{margin-left:0}
+#topics{margin-top:12px}
+#topics button{border-radius:30px;font-size:14px;padding:4px 15px;margin:3px 6px 0 0;background:#e9f1ec;border-color:transparent}
+#topics button:hover{border-color:#367f79}
+#health:before{content:"";display:inline-block;border-radius:50%;background:#b66a38;margin-right:7px;width:7px;height:7px}
+#health[data-mode=live]:before{background:#158366}
+label{font-size:13px;color:#55726f}
+html:lang(en) h1{font-size:clamp(32px,4vw,46px)}
+html:lang(en) strong{letter-spacing:0}
+nav button:hover{transform:translateY(-2px);box-shadow:0 6px 12px #17403d0a}
+nav button{transition:transform .15s,box-shadow .15s}
+@media(max-width:760px){
+ header{gap:6px}#locale{padding:4px;font-size:13px}strong{gap:6px;letter-spacing:0}
+ html:lang(en) h1{font-size:28px}#topics button{font-size:12px;padding:4px 9px}
+ nav button i{margin-bottom:0}.bar{gap:6px}#send,#stop{padding:8px 13px}
+}
+@media(max-width:370px){header strong{font-size:14px}header span{display:none}label{display:none}}
+@media(max-height:680px){footer{position:static}}
+@media(max-width:760px){nav button{display:grid;grid-template-columns:38% 1fr;align-items:center}nav i{margin:0;font-size:11px;letter-spacing:.5px}}

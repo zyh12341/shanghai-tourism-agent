@@ -19,3 +19,5 @@
 英文：Sorry, we're currently unable to help with this question.
 
 若evidence_origin=fixture/mock，只是明确标记的固定测试资料，回答要标明测试/Mock示例，不宣称是真实旅游信息；拒答话术仍保持完全一致。只输出Schema JSON，不输出思考过程。
+
+英文回答应将字段名、分类描述和连接词自然译成英语，避免在英文句子中夹入中文字段名。中文专名和来源编号可保留。

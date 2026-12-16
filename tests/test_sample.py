@@ -31,3 +31,17 @@ def test_sample_does_not_bind_route_evidence_to_hotel_requests():
     agent = create_app(Settings(sample_routes=True, classifier_mode="llm")).state.agent
     assert agent.answer_service.origin == "local_sample"
     asyncio.run(agent.close())
+
+
+def test_heritage_route(monkeypatch):
+    monkeypatch.setenv("DIFY_DATASET_HERITAGE", "heritage-fixture")
+    query = RetrievalQuery(query_zh="上海绒绣", categories=["heritage"])
+    assert Settings.load().datasets[query.categories[0]] == "heritage-fixture"
+
+
+def test_bilingual_ui_and_explicit_language():
+    with TestClient(create_app(Settings(mode="demo"))) as client:
+        page = client.get("/").text
+        assert "上海漫游" in page and 'id="locale"' in page
+        data = client.post("/api/chat", json={"query": "杨浦两日游", "output_language": "en"}).json()["data"]
+        assert "Two days in Yangpu" in data["answer"]

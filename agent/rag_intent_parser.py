@@ -17,7 +17,7 @@ fact：客观地址、时间、票价、设施、交通、文化背景、旅游�
 doc_guide：一个推荐/规划需求。两三日游、多景点、预算、带娃、节奏、已订酒店等都是约束，不因约束多而multi_mix。
 multi_mix：明确多个独立交付，如另查票价+另推荐酒店，排路线+单独餐厅清单。一个实体的多事实仍fact。不要仅凭连接词、实体数或餐厅词计数。
 invalid：非上海文旅（编程、办公等）或明确其他城市旅游；没有“上海”仍可默认本地。图书馆游览开放/文化参观在内，读者证/借阅等机构业务在外。上海+外地混合请求保留上海任务并记录out_of_scope_requests，不因四类不确定遗漏独立任务。
-tasks最多6个，只按原问题实际交付拆分；同一对象多事实尽量合并，不能给普通行程添加酒店/餐厅需求。每个task.request_evidence是原问题或最近用户历史的逐字子串，不引用案例。type=fact/itinerary/attraction/hotel/dining/transport/culture；categories=attractions/guides/hotels/dining/transport。
+tasks最多6个，只按原问题实际交付拆分；同一对象多事实尽量合并，不能给普通行程添加酒店/餐厅需求。每个task.request_evidence是原问题或最近用户历史的逐字子串，不引用案例。type=fact/itinerary/attraction/hotel/dining/transport/culture；categories=attractions/guides/hotels/dining/transport/heritage。非遗项目、传统技艺及传承（如上海绒绣）使用 heritage。一般文化场馆仍用 attractions。
 task.query_zh必须中文，英文地名转中文，如The Bund=外滩、Yu Garden=豫园、Lujiazui=陆家嘴；英文问法也必须中文检索，绝不复制案例的地点、天数、预算、亲子、交通便利等条件。
 entities中文规范名，每个entity_evidence[实体]引用原问题或最近用户历史原文片段。constraints每个非空字段也必须有constraint_evidence[字段名]逐字证据。
 只保留明确的约束：不补天数/预算/附近/同伴；带父母不等于老人。不知道的字段null或空。additional只放原文其他约束；已有酒店是约束，不能新增hotel任务。知识库是否有答案与意图分开，检索不到需下游拒答，不标invalid。

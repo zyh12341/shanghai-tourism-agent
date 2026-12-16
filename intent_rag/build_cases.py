@@ -30,7 +30,7 @@ PROMPT='''为上海专属文旅意图案例库提取结构化标注。原问题�
 四类fact=客观事实（多个属性仍fact），doc_guide=单个推荐/规划（多个约束仍一件事），multi_mix=明确独立交付（先查政策再另推荐酒店等），invalid=编程等域外或明确外地旅游。缺上海不等于invalid。图书馆参观在域内，读者证/借书业务域外。
 严格不增加原文未表达的天数、预算、同行人、地点、交通便利、附近等需求。带父母不等于老年。
 entities中文规范别名，未提不写。constraints所有非空字段必须有constraint_evidence[field]逐字原文证据；未提字段null/空。
-tasks.type为fact/itinerary/attraction/hotel/dining/transport/culture，query_zh用完整中文检索句，categories仅attractions/guides/hotels/dining/transport；request_evidence为原问题逐字子串。invalid没有tasks，不做文旅检索。不要回答任何旅游事实。
+tasks.type为fact/itinerary/attraction/hotel/dining/transport/culture，query_zh用完整中文检索句，categories仅attractions/guides/hotels/dining/transport/heritage；request_evidence为原问题逐字子串。invalid没有tasks，不做文旅检索。不要回答任何旅游事实。
 请独立审核候选意图，仅输出符合Schema的JSON。'''
 
 

@@ -10,21 +10,90 @@ function add(parent, tag, text = '', cls = '') {
   parent.append(node);
   return node;
 }
+let en = false, statusKey = 'connecting';
+const t = (zh, english) => en ? english : zh;
+const statuses = {
+  connecting:['正在连接服务…','Connecting…'], offline:['离线演示 · 三条示例线路','Offline demo · Three routes'],
+  mock:['模拟测试','Mock mode'], model:['模型未配置','Model unavailable'],
+  sample:['AI 问答 · 三条示例线路','AI assistant · Three sample routes'],
+  live:['上海文旅知识库','Shanghai travel knowledge base'],
+  missing:['知识库未配置','Knowledge base unavailable'], error:['连接失败，请刷新重试','Connection failed. Please reload.']
+};
+const routes = [
+  ['杨浦','Yangpu','复兴岛出发，玩两天','Two days from Fuxing Island','Plan two days in Yangpu including Fuxing Island and the chocolate theatre.'],
+  ['金山','Jinshan','带娃去郊野撒欢','A family day in the countryside','Where can I take my kids in Jinshan?'],
+  ['浦东','Pudong','串起四座公园的漫步','A walk through four parks','Plan a park walk in Pudong. How far is it?']
+];
+const topics = [
+  ['景点','Sights','豫园在哪里？','Where is Yu Garden?'],
+  ['非遗','Heritage','上海绒绣是什么非遗项目？','What is Shanghai woolen embroidery?'],
+  ['餐饮','Food','打浦桥附近有哪些本帮菜餐厅？','Where can I try local cuisine near Dapuqiao?'],
+  ['住宿','Hotels','外滩附近有哪些酒店？','Which hotels are near the Bund?'],
+  ['交通','Transit','上海公交867路经过哪些站？','Which stops does Shanghai bus 867 serve?']
+];
+function fill(q) {
+  $('query').value = q;
+  $('query').focus();
+}
+function render() {
+  document.documentElement.lang = en ? 'en' : 'zh-CN';
+  document.title = t('上海漫游 · 上海文旅助手','Shanghai Guide · Travel assistant');
+  $('locale').textContent = t('English','中文');
+  $('locale').lang = t('en','zh-CN');
+  document.querySelector('header strong').lastChild.textContent = t(' 上海漫游',' Shanghai Guide');
+  document.querySelector('header small').hidden = en;
+  $('reset').textContent = t('＋ 新对话','＋ New chat');
+  document.querySelector('h1').textContent = t('上海，怎么逛？','Explore Shanghai');
+  document.querySelector('.poster p').textContent = t('从一条路线，开始你的上海之旅。','Plan a trip at your own pace.');
+  document.querySelector('h2').textContent = t('灵感路线','Trip ideas');
+  document.querySelectorAll('nav button').forEach((btn,i)=>{
+    const r = routes[i];
+    btn.replaceChildren();
+    add(btn,'i','0'+(i+1)+' / '+t(r[0],r[1])+'　↗');
+    btn.append(t(r[2],r[3]));
+    btn.onclick = () => fill(t(btn.dataset.q,r[4]));
+  });
+  $('topics').replaceChildren();
+  for (const [zh,english,qZh,qEn] of topics) {
+    const btn = add($('topics'),'button',t(zh,english));
+    btn.onclick = () => fill(t(qZh,qEn));
+  }
+  $('topics').hidden = statusKey !== 'live';
+  $('health').textContent = t(...statuses[statusKey]);
+  $('health').dataset.mode = statusKey;
+  $('thread').ariaLabel = t('对话记录','Conversation');
+  $('query').ariaLabel = t('旅行问题','Travel question');
+  $('query').placeholder = t('想去哪里？告诉我天数、同行人和偏好…','Where would you like to go? Tell me about your plans…');
+  $('language').ariaLabel = document.querySelector('label').textContent = t('回答语言','Reply in');
+  $('language').options[0].textContent = t('跟随提问','Auto');
+  $('stop').textContent = t('停止','Stop');
+  $('send').textContent = t('发送 ↑','Send ↑');
+  document.querySelector('aside').textContent = t('开放时间、票价及预约要求请以官方最新公告为准','Check official notices for opening hours, prices and reservations.');
+  for (const el of document.querySelectorAll('[data-zh]')) el.textContent=t(el.dataset.zh,el.dataset.en);
+}
+function label(el,zh,english) {
+  Object.assign(el.dataset,{zh,en:english});
+  el.textContent=t(zh,english);
+}
+try { en = localStorage.getItem('ui-language')==='en'; } catch {}
+$('locale').onclick = () => {
+  en = !en;
+  try { localStorage.setItem('ui-language',en?'en':'zh'); } catch {}
+  render();
+};
+render();
 async function connect() {
   try {
     const r = await fetch('/api/health');
     if (!r.ok) throw Error();
     const h = await r.json();
-    const status = h.mode === 'demo' ? '离线演示 · 仅展示三条线路节选 / Offline samples'
-      : h.mode === 'mock' ? '模拟测试 / Mock'
-      : !h.llm_configured ? '模型未配置 / Model unavailable'
-      : h.sample_routes ? 'AI 问答 · 本地三条示例线路 / Sample routes'
-      : h.dify_configured && Object.values(h.datasets_configured).some(Boolean) ? '知识库问答 / Travel assistant'
-      : '知识库尚未配置，请使用演示启动脚本 / Knowledge base unavailable';
-    $('health').textContent = status;
-    ready = h.mode !== 'live' || (h.llm_configured && (h.sample_routes || (h.dify_configured && Object.values(h.datasets_configured).some(Boolean))));
+    statusKey = h.mode === 'demo' ? 'offline' : h.mode === 'mock' ? 'mock'
+      : !h.llm_configured ? 'model' : h.sample_routes ? 'sample'
+      : h.dify_configured && Object.values(h.datasets_configured).some(Boolean) ? 'live' : 'missing';
+    ready = ['offline','mock','sample','live'].includes(statusKey);
     $('send').disabled = !ready;
-  } catch { $('health').textContent = '连接失败，请刷新重试 / Please reload'; }
+  } catch { statusKey='error'; }
+  render();
 }
 connect();
 $('reset').onclick = () => {
@@ -34,10 +103,6 @@ $('reset').onclick = () => {
   $('query').value = '';
   window.scrollTo(0,0);
 };
-document.querySelectorAll('[data-q]').forEach(btn => btn.onclick = () => {
-  $('query').value = btn.dataset.q;
-  $('query').focus();
-});
 $('stop').onclick = () => controller?.abort();
 $('query').onkeydown = e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -50,13 +115,13 @@ function sources(node, items) {
   for (const item of items) {
     const details = add(node,'details');
     const refs = item.citations || [];
-    add(details,'summary','[' + item.id + '] ' + (refs[0]?.document || '资料 / Source'));
+    add(details,'summary','[' + item.id + '] ' + (refs[0]?.document || t('资料','Source')));
     add(details,'p',item.content);
     for (const ref of refs) {
       try {
         const url = new URL(ref.url);
         if (!['http:', 'https:'].includes(url.protocol)) continue;
-        const a = add(details,'a','查看原文 / Source ↗ ');
+        const a = add(details,'a'); label(a,'查看原文 ↗ ','View source ↗ ');
         a.href = url.href;
         a.rel = 'noopener noreferrer';
         a.target = '_blank';
@@ -93,11 +158,12 @@ form.onsubmit = async e => {
   for (const id of ['answer','sources','progress','completion']) $(id)?.removeAttribute('id');
   const turn = add($('thread'),'section','','turn');
   add(turn,'div',query,'question');
-  add(turn,'strong','海上漫游');
+  label(add(turn,'strong'),'上海漫游','Shanghai Guide');
   const answer = add(turn,'article'), refs = add(turn,'div');
-  const progress = add(turn,'div','处理中 / Processing','state'), note = add(turn,'small');
+  const progress = add(turn,'div','','state'), note = add(turn,'small');
   answer.id='answer'; refs.id='sources'; progress.id='progress'; note.id='completion';
   let complete = false, failed = false;
+  label(progress,'处理中','Processing');
   const stages = {classify:'理解问题 / Understanding',retrieve_chinese_queries:'查找资料 / Retrieving',evidence_audit:'核对资料 / Checking',generate_stream:'正在回答 / Answering'};
   window.scrollTo(0,document.body.scrollHeight);
   try {
@@ -106,32 +172,36 @@ form.onsubmit = async e => {
     if (!response.ok) throw Error();
     await readStream(response.body,(type,data)=>{
       const follow = document.documentElement.scrollHeight - innerHeight - scrollY < 100;
-      if (type==='status') progress.textContent = stages[data.stage] || '正在整理 / Preparing';
+      if (type==='status') label(progress,...(stages[data.stage] || '正在整理 / Preparing').split(' / '));
       if (type==='paragraph' || (type==='delta' && !data.alias_of)) answer.textContent += data.text;
       if (type==='sources') sources(refs,data.sources);
       if (type==='error' || type==='interrupted') {
         failed = true;
-        progress.textContent = data.error?.message || data.message;
+        label(progress,'回答中断，请重试','Response interrupted. Please retry.');
       }
       if (type==='final' && !failed) {
         complete = true;
         answer.textContent = data.answer;
         sources(refs,data.sources || []);
-        progress.textContent = '完成 / Completed';
+        label(progress,'完成','Completed');
       }
       if (follow && answer.offsetHeight < innerHeight * .6) window.scrollTo(0,document.body.scrollHeight);
     });
     if (!complete && !failed) throw Error();
   } catch (err) {
-    progress.textContent = err.name==='AbortError' ? '已停止 / Stopped' : '请求失败 / Request failed';
+    if (err.name==='AbortError') label(progress,'已停止','Stopped');
+    else label(progress,'请求失败','Request failed');
   } finally {
     if (!complete) {
-      note.textContent = '未完成 / Incomplete ';
-      add(turn,'button','重新编辑 / Edit','copy').onclick=()=>{ $('query').value=query; $('query').focus(); };
+      label(note,'未完成 ','Incomplete ');
+      const edit = add(turn,'button','','copy');
+      label(edit,'重新编辑','Edit');
+      edit.onclick=()=>{ $('query').value=query; $('query').focus(); };
     } else {
-      const copy = add(turn,'button','复制回答 / Copy','copy');
-      copy.onclick=async()=>{try {await navigator.clipboard.writeText(answer.textContent);copy.textContent='已复制 / Copied';}
-        catch {copy.textContent='请选中文本复制 / Select text to copy';}};
+      const copy = add(turn,'button','','copy');
+      label(copy,'复制回答','Copy');
+      copy.onclick=async()=>{try {await navigator.clipboard.writeText(answer.textContent);label(copy,'已复制','Copied');}
+        catch {label(copy,'请选中文本复制','Select text to copy');}};
     }
     controller = null;
     $('send').hidden = $('reset').disabled = false;
