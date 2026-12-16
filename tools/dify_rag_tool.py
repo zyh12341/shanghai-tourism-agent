@@ -104,7 +104,7 @@ class DifyRetriever:
         area = district(plan) if any(t.type in ('itinerary','attraction','dining') for t in plan.tasks) else ''
         discover = self.s.web_discovery and any(t.type in ('itinerary','attraction','dining') for t in plan.tasks)
         if discover:
-            tasks.append(asyncio.wait_for(self.web.search(area),timeout=16))
+            tasks.append(asyncio.wait_for(self.web.search(area),timeout=32))
         groups=await asyncio.gather(*tasks,return_exceptions=True)
         names = {}
         if discover:

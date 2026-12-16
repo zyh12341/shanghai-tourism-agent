@@ -7,6 +7,8 @@ TOKEN=r'\d+(?:\.\d+)?|[一二两三四五六七八九十半]+|one|two|three|four
 
 
 def quantity(text,units):
+    if units.startswith('天') and re.fullmatch(r'(?:for\s+)?a\s+day',text.strip(),re.I):
+        return 1.0
     match=re.search('('+TOKEN+r')[\s-]*(?:'+units+')',text,re.I)
     if not match:return None
     value=match.group(1).lower()

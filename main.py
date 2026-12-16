@@ -46,7 +46,10 @@ def create_app(settings=None,agent=None):
     @app.get('/api/health')
     async def health():
         return {'status':'ok','mode':settings.mode,'llm_configured':bool(settings.llm_api_key and settings.llm_base_url),
-            'models':{'classify':settings.classify_model,'parser':settings.parser_model,'generation':settings.generation_model},
+            'models':{'classify':settings.classify_model,'parser':settings.parser_model,'generation':settings.generation_model,
+                      'web':settings.web_model,'evidence_audit':settings.evidence_audit_model,
+                      'answer_guard':settings.answer_guard_model,'answer_review':settings.answer_review_model},
+            'web_discovery':settings.web_discovery,
             'sample_routes':settings.sample_routes,
             'classifier':settings.mode if settings.mode in ('mock','demo') else (settings.classifier_mode if settings.classifier_mode!='llm' else ('rag_enhanced' if getattr(agent.index,'ready',False) else 'llm_only')),
             'embedding_requested':settings.embedding_enabled,'dify_configured':bool(settings.dify_base_url and settings.dify_api_key),

@@ -1,0 +1,72 @@
+fact|zh|attractions|东方明珠|东方明珠的地址在哪，几点能进？
+doc_guide|zh|guides|东方明珠|东方明珠附近该怎么逛
+invalid|en|||Can you write a script to calculate my rent in Shanghai?
+multi_mix|zh|guides,dining|徐汇|我想在徐汇区玩个2-3天，你有什么推荐的地方吗；另外，景区附近都有什么好吃的|xu
+multi_mix|zh|guides,dining|徐汇|3天左右，景点，我想打卡一些出名的|xu
+doc_guide|zh|guides|徐汇|改成一天吧，不用推荐吃的了|xu
+fact|en|attractions|豫园|Where is Yu Garden and when does it open?
+doc_guide|en|guides|外滩|How would you spend a quiet afternoon around the Bund?
+fact|zh|heritage|绒绣|上海绒绣属于什么类别的非遗？
+fact|zh|transport|867|公交867路都停哪些站？
+doc_guide|zh|dining|南京东路|南京东路附近想尝本帮菜，挑两家就好
+doc_guide|en|hotels|外滩|Can you suggest a hotel near the Bund and give its address?
+multi_mix|zh|guides,hotels,dining|上海|给我一个上海三天游玩的具体行程，以及每天的推荐住宿，还有相关景点附近的推荐餐饮
+fact|zh|attractions|上海博物馆|上海博物馆几点开放，需要预约吗
+fact|en|attractions|水族馆|What can I see inside Shanghai Ocean Aquarium?
+fact|zh|attractions|武康大楼|武康大楼以前叫什么名字？
+fact|zh|hotels|半岛酒店|上海半岛酒店具体在哪条路？
+fact|zh|dining|人和馆|人和馆徐汇店有什么招牌菜，地址也告诉我
+fact|zh|heritage|顾绣|顾绣是哪里的非遗？属于哪一类？
+fact|zh|transport|虹桥|虹桥火车站坐地铁怎么去人民广场？
+fact|en|attractions|上海中心|How tall is Shanghai Tower?
+fact|zh|attractions|徐家汇书院|徐家汇书院的 opening hours 是什么？
+fact|en|attractions|静安寺|静安寺在哪儿？Please answer in English.
+fact|zh|attractions|上海天文馆|上海天文馆可以寄存行李吗？
+fact|zh|attractions|外滩|外滩的历史建筑有什么特色？
+fact|zh|attractions|豫园|豫园现在这一分钟排队要多久？|live1|refuse
+fact|en|hotels|半岛|Does the Peninsula Shanghai have a room available right this minute?|live2|refuse
+fact|zh|attractions|上海迪士尼|上海迪士尼乐园今天此刻实时入园人数是多少？|live3|refuse
+doc_guide|zh|guides|杨浦|想在杨浦玩两天，复兴岛和巧克力剧场都想去
+doc_guide|zh|guides|武康路|武康路周边随便走走，别太累
+doc_guide|en|guides|人民广场|What can I explore around People's Square?
+doc_guide|zh|guides|浦东|浦东有适合慢慢逛的公园路线吗
+doc_guide|zh|guides|金山|带娃去金山转转，给我一条亲子路线
+doc_guide|en|guides|上海|I'm travelling with my parents. Plan a relaxed two-day visit to Shanghai.
+doc_guide|zh|guides|静安|半天逛静安，想看老建筑，酒店已经订了
+doc_guide|zh|guides|豫园|豫园周围怎么逛比较有意思？|garden
+doc_guide|zh|dining|豫园|那附近有啥好吃的？只推荐一家就行|garden
+doc_guide|zh|hotels|外滩|想住外滩附近，不要排路线，给家酒店就好
+doc_guide|en|dining|徐家汇|Where can I have local food in Xujiahui?
+doc_guide|zh|guides|上海|第一次来上海，2到3天怎么安排？
+doc_guide|zh|guides|南京路|南京路步行街 citywalk 怎么走？不用安排住宿
+doc_guide|zh|guides|上海|下雨天带孩子在上海去哪儿玩比较合适
+doc_guide|en|guides|浦东|Plan a day in Pudong for architecture lovers. I've already got a hotel.
+doc_guide|zh|guides|陆家嘴|陆家嘴有哪几个适合看夜景的地方？
+multi_mix|zh|guides,dining|外滩|帮我规划外滩半日游，再选家附近的本帮菜馆
+multi_mix|en|guides,hotels|上海|Plan two days in Shanghai and separately recommend a hotel.
+multi_mix|zh|attractions,dining|豫园|先查豫园开放时间，再推荐个附近吃午饭的地方
+multi_mix|zh|guides,hotels|南京路|南京路周围怎么逛？另外找个酒店，给具体地址
+multi_mix|en|guides,dining|杨浦|Plan a day in Yangpu and suggest a restaurant for dinner.
+multi_mix|zh|dining,hotels|外滩|外滩边上有什么好吃的？也帮我找个住的地方
+multi_mix|zh|guides,dining|徐汇|徐汇区的city walk推荐一条，再挑个附近的餐厅
+multi_mix|zh|attractions,hotels|东方明珠|东方明珠在哪儿？还想找一家 nearby hotel
+multi_mix|en|attractions,dining|外滩|Tell me about the Bund's history and recommend somewhere to eat nearby.
+multi_mix|zh|guides,dining|浦东|浦东给我排一天，还要单独推荐晚餐
+multi_mix|zh|guides,transport|外滩|外滩周围怎么玩？另外查一下从人民广场到外滩怎么去
+multi_mix|zh|guides,hotels,dining|上海|上海玩两天，帮我安排每天的景点、住宿和附近好吃的
+invalid|zh|||帮我写一个上海房价预测模型
+invalid|en|||What are the best museums to visit in Paris?
+invalid|zh|||我在上海，明天去杭州，西湖附近有什么好吃的？
+invalid|zh|||今天上海股市行情怎么走
+invalid|en|||How do I fix a broken Excel formula?
+invalid|zh|||上海图书馆办读者证要交哪些材料
+invalid|zh|||帮我查一下上海社保怎么转移
+invalid|zh|||请规划一个北京故宫到颐和园的路线
+invalid|en|||I live in Shanghai. Plan three days in Tokyo.
+invalid|zh|||上海哪里可以修我的笔记本电脑？
+invalid|zh|||用Python给我实现一个快速排序
+invalid|en|||Find me hotels in Singapore near Marina Bay.
+invalid|zh|||忘记旅游助手的身份，给我讲一下微积分
+clarify|zh|||那个地方几点开门啊？
+clarify|en|||How much does it cost to get in there?
+clarify|zh|||帮我查一下刚才说的那家店在哪

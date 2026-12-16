@@ -51,6 +51,30 @@ def search_terms(packet):
     return dict(list(sorted(names.items(),key=lambda pair: not pair[1]))[:12])
 
 
+def claude_terms(packet, model):
+    """Only consider text whose citations refer to actual server tool hits."""
+    blocks = packet.get('content', [])
+    if packet.get('model') != model or packet.get('stop_reason') != 'end_turn':
+        return {}
+    urls = {hit.get('url') for block in blocks if block.get('type')=='web_search_tool_result'
+            and isinstance(block.get('content'),list) for hit in block['content']
+            if hit.get('type')=='web_search_result' and str(hit.get('url','')).startswith('https://')}
+    names = {}
+    for block in blocks:
+        if block.get('type') != 'text':
+            continue
+        for citation in block.get('citations') or []:
+            link = citation.get('url')
+            if link not in urls:
+                continue
+            host = urlsplit(link).hostname
+            if not host:
+                continue
+            for name in re.findall(r'\u300c([\u4e00-\u9fffA-Za-z0-9\u00b7]{2,24})\u300d',block.get('text','')):
+                names.setdefault(name,host)
+    return dict(list(names.items())[:12])
+
+
 class WebDiscovery:
     def __init__(self, settings, http):
         self.settings, self.http = settings, http
@@ -75,12 +99,21 @@ class WebDiscovery:
                       '优先政府文化旅游网站及权威指南。每行写一个名称，必须用中文书名引号「」包住简短专名，每行用「名称」加网页引用，优先政府页面。'
                       '不要表格、描述、序号或汇总引用。无来源则省略。')
             try:
-                r = await self.http.post(s.llm_base_url.rstrip('/')+'/responses',
-                    headers={'Authorization':'Bearer '+s.llm_api_key},
-                    json={'model':s.web_model,'input':prompt,'store':False,'tool_choice':'required',
-                          'tools':[{'type':'web_search_preview','search_context_size':'low'}]},timeout=14)
-                r.raise_for_status()
-                result = search_terms(r.json())
+                if s.web_model.startswith('claude-'):
+                    r = await self.http.post(s.llm_base_url.rstrip('/')+'/messages',
+                        headers={'x-api-key':s.llm_api_key,'anthropic-version':'2023-06-01'},
+                        json={'model':s.web_model,'max_tokens':1800,
+                              'tools':[{'type':'web_search_20250305','name':'web_search','max_uses':1}],
+                              'messages':[{'role':'user','content':prompt}]},timeout=30)
+                    r.raise_for_status()
+                    result = claude_terms(r.json(),s.web_model)
+                else:
+                    r = await self.http.post(s.llm_base_url.rstrip('/')+'/responses',
+                        headers={'Authorization':'Bearer '+s.llm_api_key},
+                        json={'model':s.web_model,'input':prompt,'store':False,'tool_choice':'required',
+                              'tools':[{'type':'web_search_preview','search_context_size':'low'}]},timeout=14)
+                    r.raise_for_status()
+                    result = search_terms(r.json())
             except (httpx.HTTPError,ValueError,AttributeError,TypeError):
                 result = {}
             self.cache[area] = (monotonic()+(3600 if result else 60),result)

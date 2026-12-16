@@ -56,7 +56,7 @@ def test_search_hints_cached_and_no_chat_sent():
                          {'type':'message','content':[{'text':'「徐家汇源」https://www.shanghai.gov.cn/a'}]}]}
             return Obj(raise_for_status=lambda:None,json=packet)
     client=Client()
-    web=WebDiscovery(Settings(web_discovery=True,llm_api_key='fake'),client)
+    web=WebDiscovery(Settings(web_discovery=True,llm_api_key='fake',web_model='legacy'),client)
     async def run():
         assert not await web.search(FIRST)
         assert await web.search('徐汇') == await web.search('徐汇') == {'徐家汇源':'www.shanghai.gov.cn'}
@@ -137,3 +137,43 @@ def test_recheck_only_accepts_directly_bound_sources():
         judge=Judge(sid)
         outcome=asyncio.run(EvidenceGate(Settings(),judge).evaluate(ChatRequest(query=q),intent,plan,records,[],[]))
         assert judge.calls==2 and outcome.decision==expected
+
+
+def test_opus_search_requires_actual_cited_results():
+    from tools.web_discovery import claude_terms
+    model = 'claude-opus-5-5'
+    link = 'https://example.org/abc'
+    packet = {'model':model, 'stop_reason':'end_turn','content':[
+        {'type':'text','text':'「徐家汇源」','citations':[{'url':link}]},
+        {'type':'text','text':'「无关地点」','citations':[{'url':link+'2'}]}]}
+    assert not claude_terms(packet,model)
+    packet['content'].append({'type':'web_search_tool_result',
+                              'content':[{'type':'web_search_result','url':link}]})
+    assert not claude_terms(packet,'other')
+    assert not claude_terms(dict(packet,stop_reason='max_tokens'),model)
+    class Client:
+        async def post(self,url,**kwargs):
+            assert url.endswith('/messages') and kwargs['json']['model']==model
+            assert kwargs['json']['tools'][0]['max_uses']==1
+            return Obj(raise_for_status=lambda:None,json=lambda:packet)
+    web=WebDiscovery(Settings(web_discovery=True,llm_api_key='fake'),Client())
+    assert asyncio.run(web.search('徐汇'))=={'徐家汇源':'example.org'}
+
+
+def test_opus_search_timeout_no_provider_fallback():
+    import httpx
+    calls=[]
+    class Client:
+        async def post(self,url,**kwargs):
+            calls.append(url)
+            raise httpx.ReadTimeout('timeout')
+    web=WebDiscovery(Settings(web_discovery=True,llm_api_key='fake'),Client())
+    assert not asyncio.run(web.search(''))
+    assert len(calls)==1 and calls[0].endswith('/messages')
+
+
+def test_explicit_day_without_inferred_hours():
+    from intent_rag.grounding import quantity
+    assert quantity('a day', r'天|日|days?')==1
+    assert quantity('half a day', r'天|日|days?') is None
+    assert quantity('a day', '小时') is None

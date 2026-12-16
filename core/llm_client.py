@@ -45,12 +45,13 @@ class LLMClient:
             raise ServiceError('llm_not_configured', 503)
         if role not in ('classify', 'parser', 'generation', 'intent_parse','answer_guard','answer_review','evidence_audit'): raise ValueError('Unknown LLM role')
         data = {'model': self.s.classify_model if role=='intent_parse' else getattr(self.s, role + '_model'), 'messages': messages, 'stream': stream}
-        if self.s.send_temperature:
+        opus = data['model'].startswith('claude-opus-5')
+        if self.s.send_temperature and not opus:
             data['temperature'] = self.s.classify_temperature if role in ('classify','intent_parse') else (0 if role == 'parser' else getattr(self.s,role+'_temperature'))
         if self.s.send_max_tokens: data['max_tokens'] = getattr(self.s, role + '_max_tokens')
         if stream and self.s.stream_include_usage:data['stream_options']={'include_usage':True}
-        if self.s.reasoning_effort:data['reasoning_effort']=self.s.reasoning_effort
-        if self.s.thinking_mode:data['thinking']={'type':self.s.thinking_mode}
+        if self.s.reasoning_effort and not opus:data['reasoning_effort']=self.s.reasoning_effort
+        if self.s.thinking_mode and not opus:data['thinking']={'type':self.s.thinking_mode}
         return data
 
     def headers(self):
@@ -123,7 +124,7 @@ class LLMClient:
                 r = await self.http.post(self.s.llm_base_url.rstrip('/') + '/chat/completions', headers=self.headers(), json=data,
                                          timeout=getattr(self.s,role+'_timeout',self.s.timeout))
                 self.check(r)
-            packet=r.json();usage=packet.get('usage');choice = packet['choices'][0]
+            packet=r.json();call['response_model']=packet.get('model');usage=packet.get('usage');choice = packet['choices'][0]
             text = choice['message']['content']
             if choice.get('finish_reason') == 'length': raise ServiceError('llm_output_truncated')
             if not isinstance(text, str) or not text.strip(): raise ValueError('Empty content')
@@ -170,6 +171,7 @@ class LLMClient:
                     if raw == '[DONE]': finished = True; break
                     if not raw: continue
                     packet = json.loads(raw)
+                    if packet.get('model'):call['response_model']=packet['model']
                     if packet.get('usage'):usage=packet['usage']
                     if packet.get('error'): raise ServiceError('llm_stream_failed')
                     choices = packet.get('choices') or []

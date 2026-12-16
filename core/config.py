@@ -22,22 +22,22 @@ class Settings:
     mode: str = 'live'
     sample_routes: bool = False
     web_discovery: bool = False
-    web_model: str = 'gpt-4.1-mini'
-    llm_base_url: str = 'https://api.chatanywhere.tech/v1'
+    web_model: str = 'claude-opus-5-5'
+    llm_base_url: str = 'https://api.openlux.ai/v1'
     llm_api_key: str = field(default='', repr=False)
-    classify_model: str = 'deepseek-v4.1-flash'
-    parser_model: str = 'deepseek-v4.1-flash'
-    generation_model: str = 'deepseek-v4.1-flash'
-    reasoner_model: str = 'deepseek-v4.1-flash'  # Legacy names, never automatic fallbacks.
-    qwen_model: str = 'deepseek-v4.1-flash'
+    classify_model: str = 'claude-opus-5-5'
+    parser_model: str = 'claude-opus-5-5'
+    generation_model: str = 'claude-opus-5-5'
+    reasoner_model: str = 'claude-opus-5-5'  # Legacy names, never automatic fallbacks.
+    qwen_model: str = 'claude-opus-5-5'
     classify_temperature: float = 0
     classify_max_tokens: int = 512
     parser_max_tokens: int = 1800
-    generation_max_tokens: int = 2500
+    generation_max_tokens: int = 5000
     generation_temperature: float = 0.1
     generation_timeout: float = 90
-    answer_guard_model: str = 'deepseek-v4.1-flash'
-    answer_review_model: str = 'deepseek-v4.1-flash'
+    answer_guard_model: str = 'claude-opus-5-5'
+    answer_review_model: str = 'claude-opus-5-5'
     answer_guard_max_tokens: int = 3000
     answer_review_max_tokens: int = 1800
     answer_guard_temperature: float = 0
@@ -48,7 +48,7 @@ class Settings:
     answer_debug_content: bool = False
     answer_audit_path: str = str(ROOT/'logs/final_answer_audit.jsonl')
     answer_mode: str = 'fast'
-    evidence_audit_model: str = 'deepseek-v4.1-flash'
+    evidence_audit_model: str = 'claude-opus-5-5'
     evidence_audit_temperature: float = 0
     evidence_audit_max_tokens: int = 650
     evidence_audit_timeout: float = 45
@@ -90,7 +90,7 @@ class Settings:
     intent_min_score: float = 0.25
     intent_mmr_lambda: float = 0.75
     intent_example_max_chars: int = 9000
-    intent_parse_max_tokens: int = 2400
+    intent_parse_max_tokens: int = 4096
 
     @classmethod
     def load(cls):
@@ -106,7 +106,7 @@ class Settings:
             classify_temperature=float(get('LLM_CLASSIFY_TEMPERATURE', '0')),
             classify_max_tokens=int(get('LLM_CLASSIFY_MAX_TOKENS', '512')),
             parser_max_tokens=int(get('LLM_PARSER_MAX_TOKENS', '1800')),
-            generation_max_tokens=int(get('LLM_GENERATION_MAX_TOKENS', '2500')),
+            generation_max_tokens=int(get('LLM_GENERATION_MAX_TOKENS', '5000')),
             generation_temperature=float(get('LLM_GENERATION_TEMPERATURE','0.1')),generation_timeout=float(get('LLM_GENERATION_TIMEOUT_SECONDS','90')),
             answer_guard_model=get('ANSWER_GUARD_MODEL',cls.answer_guard_model),answer_review_model=get('ANSWER_REVIEW_MODEL',cls.answer_review_model),
             answer_guard_max_tokens=int(get('ANSWER_GUARD_MAX_TOKENS','3000')),answer_review_max_tokens=int(get('ANSWER_REVIEW_MAX_TOKENS','1800')),
@@ -142,7 +142,7 @@ class Settings:
             intent_embedding_path=get('INTENT_EMBEDDING_PATH',cls.intent_embedding_path),intent_embedding_device=get('INTENT_EMBEDDING_DEVICE','cpu'),
             intent_recall_k=int(get('INTENT_RAG_RECALL_K','15')),intent_example_k=int(get('INTENT_RAG_EXAMPLE_K','5')),
             intent_min_score=float(get('INTENT_RAG_MIN_SCORE','0.25')),intent_mmr_lambda=float(get('INTENT_RAG_MMR_LAMBDA','0.75')),
-            intent_example_max_chars=int(get('INTENT_RAG_EXAMPLE_MAX_CHARS','9000')),intent_parse_max_tokens=int(get('INTENT_PARSE_MAX_TOKENS','2400')),
+            intent_example_max_chars=int(get('INTENT_RAG_EXAMPLE_MAX_CHARS','9000')),intent_parse_max_tokens=int(get('INTENT_PARSE_MAX_TOKENS','4096')),
         )
         if s.mode not in ('live', 'mock', 'demo') or not 1 <= s.dify_top_k <= 20 or not 0 <= s.dify_score <= 1:
             raise ValueError('Invalid mode or retrieval parameters')

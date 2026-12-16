@@ -42,8 +42,8 @@ def test_client_url_payload_and_json_repair():
         finally: await c.close()
     run(check())
     assert len(calls)==2
-    assert all(u=='https://api.chatanywhere.tech/v1/chat/completions' for u,_ in calls)
-    assert all(d['model']=='deepseek-v4.1-flash' and d['temperature']==0 and d['max_tokens']==512 for _,d in calls)
+    assert all(u=='https://api.openlux.ai/v1/chat/completions' for u,_ in calls)
+    assert all(d['model']=='claude-opus-5-5' and 'temperature' not in d and d['max_tokens']==512 for _,d in calls)
     assert 'response_format' not in calls[0][1]
     assert calls[0][1]['messages'][-1]['role']=='user'
 

@@ -19,9 +19,10 @@ PROMPT='''你负责把中英文上海文旅对话转成可执行的检索计划�
 区间天数取上限作规划跨度，原始区间入证据，短版加可选延伸。未给天数、预算、类型不是反问理由。无地点的上海旅游泛问可提供分类建议。只在缺少不可替代的指代对象或任务本身难以确定时澄清，例如无历史的“那儿几点开”。不能因知识库可能缺信息判invalid或反问。
 二、任务与分类
 fact=核实已有对象的事实，包括位置、交通、预约、开放时间、门票、历史、设施。同一对象的多个事实尽量合并。doc_guide=一个推荐、游览、路线或选择建议。多天、多景点、带娃、时间和预算限制仍为一个规划。multi_mix=需要多个独立交付，如行程+吃饭、单查票价+单独找酒店。三类独立需求拆三个任务，不按天拆；同一建议参考多库仍是一个任务。invalid=无可服务的上海文旅目标，包括仅咨询外地、国内行政办证（护照申领或补办材料）、机构办证借阅、办公编程等。混合域外要求放out_of_scope_requests，仅对剩下的本地任务分类。上海地名既非充分也非必要条件。
+推荐对象本身的地址、招牌菜等属性要与推荐合并为同一个任务。例如 recommend a restaurant and give its address 只需要 dining 任务，标签 doc_guide。另查一个已点名景点的地址、再推荐周围餐厅才是两项需求。
 三、检索约定
 任务最多6个，type=fact/itinerary/attraction/hotel/dining/transport/culture。categories：周边漫游和行程同时用guides与attractions，纯景点事实attractions，交通transport，餐厅dining，住宿hotels，非遗heritage。用简洁中文query_zh保留原目标、相关地名、必要约束。外国地名用中文通称。别把“逛逛”扩展成必须提供精确距离、导航或完整多日方案。不要增加用户没问的服务。推荐优先代表性景点及本地特色名店，不预设具体候选。
-每个task.request_evidence、entity_evidence和constraint_evidence均用当前或最近用户原话逐字片段，中文规范化实体与原话对应。约束仅填明确值，不猜年龄、交通、地理起点或偏好。input_language=zh/en/mixed，output_language尊重显式指定，否则纯英文en，中文和混合zh。confidence仅供参考。只输出规定结构，不输出思考过程。'''
+每个task.request_evidence、entity_evidence和constraint_evidence均用当前或最近用户原话逐字片段，中文规范化实体与原话对应。约束仅填明确值，不猜年龄、交通、地理起点或偏好。input_language=zh/en/mixed，output_language尊重显式指定，否则纯英文en，中文和混合zh。confidence仅供参考。英文 a day 表示一天，duration_days=1，证据原文 a day。半日游不要推算具体小时数，保留在query_zh。reason用一句短句，避免重复用户原话，未提供的可选字段不展开。只输出规定结构，不输出思考过程。'''
 
 
 def language(query):
@@ -100,7 +101,7 @@ class RAGIntentParser:
         history=[dict(m) for m in history[-6:]]
         previous=refinement(query,history)
         retrieval_query=(previous+'\n' if previous else '')+query
-        if re.search(r'那里|那边|它|那家|那个|\bthere\b|\bthat one\b',query,re.I):
+        if re.search(r'那里|那边|那附近|它|那家|那个|\bthere\b|\bthat one\b',query,re.I):
             context=' '.join(m['content'] for m in history[-4:] if m.get('role')=='user')[-400:]
             if context:retrieval_query=query+'\n用户上下文：'+context
         debug=await self.index.retrieve_debug(retrieval_query) if self.index else {'examples':[],'candidates':[],'fallback_reason':'examples_disabled'}

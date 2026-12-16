@@ -237,3 +237,22 @@ def test_missing_generated_task_is_interrupted_without_a_fake_success(tmp_path):
     async def check():return [e async for e in StreamingAnswerService(Settings(answer_audit_path=str(tmp_path/'a')),oracle,'fixture').answer_events(r,i,p,s,h,[])]
     events=run(check());assert events[-1][0]=='interrupted' and events[-1][1]['reason_code']=='missing_task_output'
     assert not any(e=='complete' for e,_ in events)
+
+
+def test_numeric_repair_only_before_delivery(tmp_path):
+    r,i,p,s,h=fixed_case('T1')
+    class Retry(Oracle):
+        async def stream(self,messages):
+            self.calls.append('generation')
+            if self.calls.count('generation')==1:
+                yield '[task_1]票价9999元。[S1]'
+            else:
+                assert '9999' not in messages[-1]['content']
+                yield '[task_1]09:00开放。[S1]'
+    oracle=Retry(allow(p,s),[])
+    service=StreamingAnswerService(Settings(answer_audit_path=str(tmp_path/'audit')),oracle,'fixture')
+    async def check():
+        return [e async for e in service.answer_events(r,i,p,s,h,[])]
+    events=run(check())
+    assert oracle.calls==['evidence_audit','generation','generation']
+    assert [d['text'] for e,d in events if e=='paragraph']==['09:00开放。[S1]']

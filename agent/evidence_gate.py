@@ -82,8 +82,9 @@ class EvidenceGate(AnswerGuard):
         start = __import__('time').perf_counter()
         reason = self.obvious_scope(request, intent, plan)
         if reason:return GuardOutcome('refuse', reason, debug={'structural_gate': reason})
-        if pre_retrieval and intent.needs_clarification and (not plan or not plan.tasks):
-            # The unified parser already asked a user-facing clarification. No second LLM needed.
+        if pre_retrieval and intent.needs_clarification and (
+                not plan or not plan.tasks or 'intent_parser:grounding_clarification' in warnings):
+            # Use the parser clarification directly, including its safe grounding fallback.
             return GuardOutcome('clarify', clarification=plan.clarification if plan else '')
         try:
             clean, excluded = self.candidates(plan, sources) if not pre_retrieval else ([], {})

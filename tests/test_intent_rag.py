@@ -118,7 +118,7 @@ def test_embedding_failure_falls_back_to_one_direct_llm(tmp_path):
     assert debug['classification_mode']=='llm_only'
 
 
-def test_json_repair_is_bounded_and_real_transport_role_is_deepseek():
+def test_json_repair_is_bounded_and_real_transport_role_is_opus():
     q='附近展馆可以寄存行李吗？';calls=[]
     def handle(request):
         data=json.loads(request.content);calls.append(data)
@@ -130,7 +130,7 @@ def test_json_repair_is_bounded_and_real_transport_role_is_deepseek():
         try:return await RAGIntentParser(settings,llm).parse(q,[])
         finally:await llm.close()
     assert run(check()).intent=='fact'
-    assert len(calls)==2 and calls[0]['model']=='deepseek-v4.1-flash' and calls[0]['max_tokens']==2400
+    assert len(calls)==2 and calls[0]['model']=='claude-opus-5-5' and calls[0]['max_tokens']==4096
 
 
 def test_invalid_json_twice_yields_explicit_clarification():

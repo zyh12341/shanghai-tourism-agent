@@ -160,6 +160,15 @@ class StreamingAnswerService(FinalAnswerService):
                         yield 'paragraph', paragraph
                     break
                 except UnsafeParagraph as exc:
+                    if not attempt and not paragraphs and not (groups or walk) and str(exc) in {
+                            'unsupported_number', 'unsupported_chinese_number', 'missing_citation',
+                            'wrong_answer_language', 'unapproved_citation'}:
+                        debug['paragraph_repair'] = str(exc)
+                        messages.append({'role':'user','content':
+                            f'上一稿校验未通过（{exc}）。请用{intent.output_language}按原任务重写，英文回答保留必要中文专名，其余用英语。'
+                            '每段以任务标记开头，段末仅标本任务获批的真实来源编号。只保留逐字出现在本段引用证据中的必要数字，'
+                            '不估算距离、时间和价格，不添加编号或历史年份。核心问题若缺少证据仍须拒答。'})
+                        continue
                     if (attempt or not (groups or walk) or len(paragraphs) >= plan.constraints.duration_days
                             or str(exc) in {'model_declined','internal_or_out_of_scope_output','answer_too_large'}):
                         raise

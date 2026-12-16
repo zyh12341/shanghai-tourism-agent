@@ -2,6 +2,8 @@
 
 面向中英文游客的上海文旅问答与行程规划课程项目。用自然语言描述天数、预算、同行人和偏好，助手将独立需求拆为中文检索任务，按证据筛选并生成旅行建议。支持中英文混合提问、连续追问、流式输出和中断。
 
+[Opus 5.5 真实问答回归报告](docs/OPUS_EVALUATION.md)
+
 ![桌面端首页](docs/home.png)
 
 [English UI](docs/english.png) · [手机页面](docs/mobile.png) · [意图案例检索](intent_rag/README.md) · [流式回答](docs/PERFORMANCE_AND_STREAMING.md) · [环境变量模板](.env.example)
@@ -49,7 +51,7 @@ APP_MODE=demo python -m uvicorn main:app --host 127.0.0.1 --port 8001
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-在本地 .env 填写 LLM_API_KEY 并确认 LLM_BASE_URL 与密钥所属服务一致。默认模型为 deepseek-v4.1-flash。真实模型会接收问题、相关历史和选中的资料，产生 API 用量。设置 APP_MODE=live、SAMPLE_ROUTES=true 后执行 `python main.py`。切换配置后重启服务。
+在本地 .env 填写 LLM_API_KEY 并确认 LLM_BASE_URL 与密钥所属服务一致。本项目通过 OpenLux 使用 Claude Opus 5.5，网关模型 ID 为 `claude-opus-5-5`。意图解析、证据审核、可选复核和流式回答均使用该模型。使用与该网关匹配的密钥。真实模型会接收问题、相关历史和选中的资料，产生 API 用量。设置 APP_MODE=live、SAMPLE_ROUTES=true 后执行 `python main.py`。切换配置后重启服务。
 
 - INTENT_CLASSIFIER_MODE=llm 可直接用模型解析。默认 rag_llm 先检索本地案例，模型文件缺失时降级为直接解析。检查健康接口中的 intent_examples.ready。
 - 如需本地案例检索，激活虚拟环境后安装 `python -m pip install -r requirements-intent-rag.txt`。将原始 [多语言 MiniLM](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) 放入 INTENT_EMBEDDING_PATH 指定目录，包含 model.safetensors、config.json 和 tokenizer 文件。执行 `python -m intent_rag.cli build`，再用 `python -m intent_rag.cli retrieve --query "A two-day trip in Yangpu"` 检查。默认 CPU，索引本地生成。
@@ -88,7 +90,7 @@ GitHub Actions 运行离线测试和 JS 语法检查。Windows 安装 Chrome 和
 
 ## 联网辅助推荐与追问
 
-正式服务可在本地 .env 启用 WEB_DISCOVERY=true，并指定 WEB_MODEL=gpt-4.1-mini。该项通过现有 LLM 网关 /responses 使用 web_search_preview，可能额外计费，需要网关实际支持。分发模板默认关闭。DeepSeek 仍负责意图识别、证据审核及回答。搜索请求仅发送白名单中的上海行政区和固定主题，不附原始提问或会话。成功的同区候选缓存在进程内一小时，失败短暂缓存一分钟。搜索不可用时回退到原有知识来源。
+正式服务可在本地 .env 启用 WEB_DISCOVERY=true，并指定 WEB_MODEL=claude-opus-5-5。通过 /messages 调用 web_search_20250305，每次最多搜索一次，仅使用带搜索结果引文的候选名称辅助本地检索和排序。可能额外计费，分发模板默认关闭。搜索请求仅发送白名单中的上海行政区和固定主题，不附原始提问或会话。成功的同区候选缓存在进程内一小时，失败短暂缓存一分钟。搜索不可用时回退到原有知识来源。
 
 网页线索只用于检索扩展和同名候选排序，不直接采信模型撰写的搜索摘要，不用搜索排名证明知名度。data/district_sources.json 含本轮整理的徐汇区公开资料摘要及原始网址，和 Dify 结果一起接受审核。静态报道不能证明实时营业。地名筛选不能替代地图测距。
 
