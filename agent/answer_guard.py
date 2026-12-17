@@ -30,6 +30,7 @@ class GuardOutcome:
     assessment: GuardAssessment = None
     clarification: str = ''
     debug: dict = field(default_factory=dict)
+    missing: dict = field(default_factory=dict)
 
 
 class AnswerGuard:

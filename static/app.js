@@ -113,7 +113,7 @@ $('query').onkeydown = e => {
 // Rebuild from accumulated text so a marker split between SSE chunks never flashes.
 function renderAnswer(node, raw) {
   const prose = raw.replace(/[ \t]*[\[【]\s*S\d+\s*[\]】]/gi,'')
-    .replace(/[\[【]\s*(?:S\d*)?$/i,'');
+    .replace(/[\[【]\s*(?:S\d*)?$/i,'').replace(/\*\*/g,'');
   node.replaceChildren();
   for (const [i,line] of prose.split('\n').entries()) {
     if (i) node.append('\n');

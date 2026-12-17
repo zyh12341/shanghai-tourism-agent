@@ -1,6 +1,6 @@
 """Independent live evaluation of the Shanghai tourism agent.
 
-Reads manually verified cases (scripts/independent_eval_cases.tsv), sends real
+Reads cases with explicit candidate expectations, sends real
 /api/chat/stream requests through the FastAPI app, and records both aggregate
 metrics and per-question evidence. It never hardcodes answers and does not
 change the agent's behaviour. Historical runs are kept under

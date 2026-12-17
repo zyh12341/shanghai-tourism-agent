@@ -116,6 +116,9 @@ class FinalAnswerResult(StrictModel):
     answer_language: Literal['zh','en']
     answer: str
     citations: list[AnswerCitation] = Field(default_factory=list)
+    partial: bool = False
+    missing_information: dict[str, str] = Field(default_factory=dict)
+    provenance_mode: str = 'model_referenced_sources'
 
     @model_validator(mode='after')
     def safe_status(self):

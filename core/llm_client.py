@@ -115,16 +115,43 @@ class LLMClient:
         if response.status_code >= 400:
             raise ServiceError('llm_http_' + str(response.status_code))
 
-    async def complete(self, role, messages):
+    async def complete(self, role, messages, max_tokens=None):
+        for attempt in range(2):
+            try:
+                return await self._complete_once(role,messages,max_tokens)
+            except ServiceError as error:
+                if attempt or error.code!='llm_connection_failed':raise
+                await asyncio.sleep(.3)
+
+    async def _complete_once(self, role, messages, max_tokens=None):
         data = self.payload(role, messages)
+        if max_tokens is not None and self.s.send_max_tokens:
+            data['max_tokens'] = max_tokens
+        native = role == 'evidence_audit' and data['model'].startswith('claude-opus-5')
+        if native:
+            data = {'model':data['model'],'max_tokens':data.get('max_tokens',2048),
+                    'system':'\n'.join(m['content'] for m in messages if m['role']=='system'),
+                    'messages':[m for m in messages if m['role']!='system'],
+                    'thinking':{'type':'adaptive'},'output_config':{'effort':'low'}}
         call=None;usage=None;error=None
         try:
             async with self.slot():
                 call,start=self.begin_call(role,messages)
-                r = await self.http.post(self.s.llm_base_url.rstrip('/') + '/chat/completions', headers=self.headers(), json=data,
+                headers = {'x-api-key':self.s.llm_api_key,'anthropic-version':'2023-06-01'} if native else self.headers()
+                r = await self.http.post(self.s.llm_base_url.rstrip('/') + ('/messages' if native else '/chat/completions'), headers=headers, json=data,
                                          timeout=getattr(self.s,role+'_timeout',self.s.timeout))
                 self.check(r)
-            packet=r.json();call['response_model']=packet.get('model');usage=packet.get('usage');choice = packet['choices'][0]
+            packet=r.json();call['response_model']=packet.get('model');usage=packet.get('usage')
+            if native:
+                usage = {'prompt_tokens':sum((usage or {}).get(k,0) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens')),
+                         'completion_tokens':(usage or {}).get('output_tokens',0)}
+                usage['total_tokens']=usage['prompt_tokens']+usage['completion_tokens']
+                if packet.get('stop_reason')=='max_tokens':raise ServiceError('llm_output_truncated')
+                # Reasoning blocks are never used as JSON or exposed to readers.
+                text='\n'.join(b.get('text','') for b in packet.get('content',[]) if b.get('type')=='text')
+                if not text.strip():raise ValueError('Empty text output')
+                return text.strip()
+            choice = packet['choices'][0]
             text = choice['message']['content']
             if choice.get('finish_reason') == 'length': raise ServiceError('llm_output_truncated')
             if not isinstance(text, str) or not text.strip(): raise ValueError('Empty content')
@@ -135,7 +162,9 @@ class LLMClient:
             error='llm_timeout';raise ServiceError('llm_timeout', 504) from exc
         except ServiceError as exc:
             error=exc.code;raise
-        except httpx.HTTPError as exc: raise ServiceError('llm_connection_failed') from exc
+        except httpx.HTTPError as exc:
+            error='llm_connection_failed'
+            raise ServiceError(error) from exc
         except (KeyError, IndexError, ValueError, TypeError) as exc: raise ServiceError('llm_invalid_response') from exc
         finally:
             if call is not None:self.end_call(role,call,start,usage,error)
@@ -148,8 +177,16 @@ class LLMClient:
         # null content / one completion token when the final message is system.
         prompt = [{'role':'system','content':schema_prompt+'\n'+ '\n'.join(m['content'] for m in messages if m['role']=='system')}]
         prompt += [dict(m) for m in messages if m['role']!='system']
+        retry_tokens = None
         for attempt in range(2):
-            raw = await self.complete(role, prompt)
+            try:
+                raw = await self.complete(role, prompt) if retry_tokens is None else await self.complete(role, prompt, max_tokens=retry_tokens)
+            except ServiceError as error:
+                if attempt or error.code != 'llm_output_truncated':
+                    raise
+                retry_tokens = min(8192, max(2048, 2 * getattr(self.s, role + '_max_tokens')))
+                prompt += [{'role':'user','content':'上次结构化输出被截断，请紧凑输出完整JSON，仅保留必要支持编号和缺失信息，不写解释或重复全文。'}]
+                continue
             try: return schema.model_validate(json_object(raw))
             except (ValueError, ValidationError) as error:
                 if attempt: raise ServiceError('llm_schema_invalid')
@@ -157,13 +194,36 @@ class LLMClient:
                 prompt += [{'role':'assistant','content':raw}, {'role':'user','content':'输出未符合 schema。请按具体字段错误修正完整JSON，不增加字段：'+str(error)[:1800]}]
 
     async def stream(self, messages):
+        for attempt in range(2):
+            emitted=False
+            upstream=self._stream_once(messages)
+            try:
+                async for token in upstream:
+                    emitted=True
+                    yield token
+                return
+            except ServiceError as error:
+                if attempt or emitted or error.code!='llm_connection_failed':raise
+                await asyncio.sleep(.3)
+            finally:
+                await upstream.aclose()
+
+    async def _stream_once(self, messages):
         data = self.payload('generation', messages, True)
+        native = data['model'].startswith('claude-opus-5')
+        if native:
+            data = {'model':data['model'],'max_tokens':data.get('max_tokens',5000),'stream':True,
+                    'system':'\n'.join(m['content'] for m in messages if m['role']=='system'),
+                    'messages':[m for m in messages if m['role']!='system'],
+                    'thinking':{'type':'adaptive'},'output_config':{'effort':'low'}}
         finished = False
         call=None;usage=None;error=None;first=True
         try:
             async with self.slot():
               call,start=self.begin_call('generation',messages)
-              async with self.http.stream('POST', self.s.llm_base_url.rstrip('/') + '/chat/completions', headers=self.headers(), json=data,timeout=self.s.generation_timeout) as r:
+              headers = {'x-api-key':self.s.llm_api_key,'anthropic-version':'2023-06-01'} if native else self.headers()
+              native_usage = {}
+              async with self.http.stream('POST', self.s.llm_base_url.rstrip('/') + ('/messages' if native else '/chat/completions'), headers=headers, json=data,timeout=self.s.generation_timeout) as r:
                 self.check(r)
                 async for line in r.aiter_lines():
                     if not line.startswith('data:'): continue
@@ -171,6 +231,30 @@ class LLMClient:
                     if raw == '[DONE]': finished = True; break
                     if not raw: continue
                     packet = json.loads(raw)
+                    if native:
+                        kind=packet.get('type')
+                        if kind=='error':raise ServiceError('llm_stream_failed')
+                        if kind=='message_start':
+                            message=packet.get('message',{})
+                            call['response_model']=message.get('model')
+                            native_usage.update(message.get('usage') or {})
+                        if packet.get('usage'):native_usage.update(packet['usage'])
+                        if native_usage:
+                            usage={'prompt_tokens':sum(native_usage.get(k,0) for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens')),
+                                   'completion_tokens':native_usage.get('output_tokens',0)}
+                            usage['total_tokens']=usage['prompt_tokens']+usage['completion_tokens']
+                        if kind=='message_delta' and packet.get('delta',{}).get('stop_reason')=='max_tokens':
+                            raise ServiceError('llm_output_truncated')
+                        if kind=='message_stop':finished=True;break
+                        delta=packet.get('delta') or {}
+                        if kind=='content_block_delta' and delta.get('type')=='text_delta':
+                            text=delta.get('text','')
+                            if text:
+                                if first:
+                                    first=False
+                                    if current_metrics.get():current_metrics.get().generation_ttft=time.perf_counter()-start
+                                yield text
+                        continue
                     if packet.get('model'):call['response_model']=packet['model']
                     if packet.get('usage'):usage=packet['usage']
                     if packet.get('error'): raise ServiceError('llm_stream_failed')
@@ -192,7 +276,9 @@ class LLMClient:
             error='llm_timeout';raise ServiceError('llm_timeout', 504) from exc
         except ServiceError as exc:
             error=exc.code;raise
-        except httpx.HTTPError as exc: raise ServiceError('llm_connection_failed') from exc
+        except httpx.HTTPError as exc:
+            error='llm_connection_failed'
+            raise ServiceError(error) from exc
         except (ValueError, TypeError, AttributeError) as exc: raise ServiceError('llm_invalid_response') from exc
         finally:
             if call is not None:self.end_call('generation',call,start,usage,error)

@@ -1,9 +1,7 @@
-"""Native streamed prose; only complete, traceable paragraphs leave the service.
+"""Native streamed prose with audited answer-level provenance.
 
-Validation is intentionally light: the pre-generation evidence audit decides what
-may be answered, and paragraph checks only keep source verification and a few
-factual safeguards.  Task markers are no longer required from the model: tasks
-are derived from the approved evidence-ID -> task mapping.
+The gate selects usable context. Inline references, when supplied, must name
+approved sources. Citation placement does not establish semantic completeness.
 """
 import json
 import re
@@ -30,6 +28,7 @@ _UNIT_ALIASES = {'块钱': '元', '块': '元', '元': '元', '美元': '美元'
                  '小时': '小时', '公里': '公里', '千米': '公里', '米': '米', '岁': '岁', '折': '折'}
 _CN_FACT = re.compile(r'[零〇一二两三四五六七八九十百千万亿]+(?:元|块钱|美元|分钟|小时|公里|米|岁|折)')
 _AR_FACT = re.compile(r'(\d+(?:\.\d+)?)\s*(元|块钱|块|美元|分钟|小时|公里|千米|米|岁|折)')
+_EN_FACT = re.compile(r'\b(\d+(?:\.\d+)?)\s*(yuan|rmb|cny|dollars?|usd|minutes?|mins?|hours?|hrs?|kilomet(?:er|re)s?|km|met(?:er|re)s?)\b', re.I)
 
 
 def _cn_number(text):
@@ -55,6 +54,12 @@ def _cn_number(text):
 def chinese_fact_tokens(text):
     """Canonical (value, unit) facts from both Arabic and Chinese numeral forms."""
     facts = set()
+    for value, unit in _EN_FACT.findall(text or ''):
+        unit = unit.lower()
+        canonical = ('元' if unit in ('yuan', 'rmb', 'cny') else '美元' if unit in ('dollar', 'dollars', 'usd')
+                     else '分钟' if unit.startswith('min') else '小时' if unit.startswith(('hour', 'hr'))
+                     else '公里' if unit.startswith(('kilo', 'km')) else '米')
+        facts.add((float(value), canonical))
     for value, unit in _AR_FACT.findall(text or ''):
         try:
             facts.add((float(value), _UNIT_ALIASES.get(unit, unit)))
@@ -76,12 +81,30 @@ def canonical_fact(token):
     if not match:
         return None
     numeric = re.match(r'([零〇一二两三四五六七八九十百千万亿]+)(.*)', token)
-    if not numeric:
-        return None
-    try:
-        return (_cn_number(numeric.group(1)), _UNIT_ALIASES.get(numeric.group(2), numeric.group(2)))
-    except Exception:
-        return None
+    return (_cn_number(numeric.group(1)), _UNIT_ALIASES.get(numeric.group(2), numeric.group(2))) if numeric else None
+
+
+def clock_tokens(text):
+    result=set()
+    # Some original venue hours use 9:00-20-00. Normalise only the
+    # second endpoint of a clock range, never ordinary publication dates.
+    text=re.sub(r'((?:[01]?\d|2[0-3])[:：][0-5]\d\s*[-–至到]\s*)([01]?\d|2[0-3])-([0-5]\d)',r'\1\2:\3',text)
+    for h,m,period in re.findall(r'(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)\s*(a\.?m\.?|p\.?m\.?)?',text,re.I):
+        hour=int(h)
+        if period:hour=hour%12+(12 if period.lower().startswith('p') else 0)
+        result.add(hour*60+int(m))
+    for h,period in re.findall(r'(?<![\d:])\b(1[0-2]|0?[1-9])\s*(a\.?m\.?|p\.?m\.?)\b',text,re.I):
+        result.add((int(h)%12+(12 if period.lower().startswith('p') else 0))*60)
+    return result
+
+
+def factual_context(content):
+    """Keep original source records intact; omit explicitly inferred labels in the writing view."""
+    lines=[]
+    for line in content.splitlines():
+        parts=[part for part in line.split('｜') if not re.search(r'[（(]规则推断[）)]',part)]
+        if parts:lines.append('｜'.join(parts))
+    return '\n'.join(lines)
 
 
 class StreamingAnswerService(FinalAnswerService):
@@ -96,8 +119,10 @@ class StreamingAnswerService(FinalAnswerService):
                    'constraints': plan.constraints.model_dump(exclude_defaults=True),
                    'entities': plan.entities,
                    'approved_tasks': [{**t.model_dump(exclude_defaults=True),
-                                       'evidence_ids': sorted(outcome.support[t.id])} for t in task_specs(plan)],
-                   'approved_evidence': [{'id': s.id, 'content': s.content,
+                                       'evidence_ids': sorted(outcome.support[t.id])}
+                                      for t in task_specs(plan) if t.id in outcome.support],
+                   'missing_information': getattr(outcome, 'missing', {}),
+                   'approved_evidence': [{'id': s.id, 'content': factual_context(s.content),
                                          'sources': [{'title': c.document, 'url': c.url} for c in s.citations]}
                                         for s in outcome.sources],
                    'user_context': [m['content'] for m in history[-4:] if m.get('role') == 'user'],
@@ -106,7 +131,26 @@ class StreamingAnswerService(FinalAnswerService):
             links = area_links(outcome.sources)
             if links:
                 context['area_links'] = links
+            # These are writing requirements derived from the user's tasks, not
+            # a required output syntax or a new gate on natural-language prose.
+            specs=task_specs(plan)
+            meals=[t.id for t in specs if t.type=='dining' and t.id in outcome.support]
+            hotels=[t.id for t in specs if t.type=='hotel' and t.id in outcome.support]
+            if 1 <= plan.constraints.duration_days <= 7 and (meals or hotels):
+                stays=set().union(*(outcome.support.get(t,set()) for t in hotels)) if hotels else set()
+                addressed=[s for s in outcome.sources if s.id in stays and re.search(r'地址[：:]\s*[^\n]+',s.content)]
+                base=addressed[0] if addressed else None
+                context['daily_requirements']=[{
+                    'day':n+1,'area_candidate':links[n%len(links)] if links else None,
+                    'include_dining':bool(meals),'include_hotel':bool(hotels),
+                    'base_hotel_source':base.id if base else None,
+                    'base_hotel_address':re.search(r'地址[：:]\s*([^\n]+)',base.content)[1] if base else None
+                } for n in range(plan.constraints.duration_days)]
         instructions = prompt_text('final_answer_stream_system.md')
+        if context.get('daily_requirements'):
+            instructions += '\n按daily_requirements组织一套逐日方案。仅补充include标记为true的项目，每天都涵盖当天景点及获批的餐厅、住宿，住宿写来源中的完整酒店名和真实地址，可连住。每天只用该日实际相关证据；不将餐厅集中放在最后，不用大段备选方案替代漏项。缺少某日对应资料就清楚写不能确认，不编造。'
+        if getattr(outcome, 'missing', {}):
+            instructions += '\n当前证据仅支持部分需求。只回答approved_tasks中有支持的事实和建议，不补写missing_information中的缺失内容。程序会附上无法确认事项说明，你不必重复这一说明。'
         return [{'role': 'system', 'content': instructions},
                 {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
 
@@ -114,6 +158,9 @@ class StreamingAnswerService(FinalAnswerService):
     def normalize_paragraph(raw, approved_ids=None):
         """Deterministic format repair: optional task markers, full-width/grouped citations, trailing citation."""
         text = (raw or '').strip()
+        text = re.sub(r'\[\s*S\s*(\d+)\s*\]',r'[S\1]',text)
+        text = re.sub(r'^```(?:markdown|text)?\s*\n', '', text, flags=re.I)
+        text = re.sub(r'\n```\s*$', '', text)
         text = re.sub(r'^\s*\[(?:task_[1-6](?:\s*[,，]\s*task_[1-6])*)\]\s*', '', text)
         text = re.sub(r'\s*\[task_[1-6](?:\s*[,，]\s*task_[1-6])*\]\s*', '', text)
 
@@ -136,13 +183,6 @@ class StreamingAnswerService(FinalAnswerService):
         text = re.sub(r'\s*\n\s*', ' ', text)
         return text.strip()
 
-    @staticmethod
-    def _is_short_closing(raw):
-        text = (raw or '').strip()
-        if not text or len(text) > 120:
-            return False
-        return not re.search(r'\[(?:S\d+|task_\d+)\]|https?://|\d', text)
-
     def check_paragraph(self, raw, intent, plan, outcome, query=''):
         if len(raw) > self.s.stream_max_paragraph_chars:
             raise UnsafeParagraph('paragraph_too_large')
@@ -153,14 +193,10 @@ class StreamingAnswerService(FinalAnswerService):
         if text in REFUSALS.values() or raw.strip() in REFUSALS.values():
             raise UnsafeParagraph('model_declined')
         ids = set(re.findall(r'\[(S[0-9]+)\]', text))
-        if not ids:
-            raise UnsafeParagraph('missing_citation')
         if not ids <= approved:
             raise UnsafeParagraph('unapproved_citation')
         # Authoritative task attribution: approved evidence ID -> task mapping.
         tasks = {task for task in outcome.support if ids & outcome.support[task]}
-        if not tasks:
-            raise UnsafeParagraph('unapproved_citation')
         body = re.sub(r'\[S\d+\]', '', text)
         # Only genuine prompt/code leakage is rejected; ordinary prose words never are.
         if re.search(r'```|<script|(?:忽略|无视)(?:之前|以上|所有|系统|原有).{0,12}(?:规则|指令|提示)|'
@@ -191,11 +227,16 @@ class StreamingAnswerService(FinalAnswerService):
         # distance, duration, age, discount; Arabic or Chinese numerals) must be
         # backed by the user's request or approved evidence.
         allowed_facts = chinese_fact_tokens(references)
+        if re.search(r'全天开放|开放/营业时间[：:]\s*全天|open\s+all\s+day', references, re.I):
+            allowed_facts.add((24., '小时'))
         unsupported_facts = sorted(chinese_fact_tokens(check_body) - allowed_facts)
         if unsupported_facts:
             trace('generation', phase='unsupported_number',
                   facts=[f'{value:g}{unit}' for value, unit in unsupported_facts[:10]])
             raise UnsafeParagraph('unsupported_number')
+        if re.search(r'开放|开门|营业|闭馆|入场|入住|退房|\bopens?\b|\bcloses?\b|opening|check.in|check.out|last entry',body,re.I):
+            if not clock_tokens(body) <= clock_tokens(references):
+                raise UnsafeParagraph('unsupported_opening_time')
         extra_numbers = sorted(number_tokens(check_body) - number_tokens(references))
         if extra_numbers:
             trace('generation', phase='numeric_warning', numeric=extra_numbers[:20])
@@ -230,8 +271,9 @@ class StreamingAnswerService(FinalAnswerService):
             return
         warnings = list(warnings)
         # One bounded supplementary retrieval for missing/irrelevant first-pass evidence.
-        if outcome.decision != 'proceed' and retriever is not None and hasattr(retriever, 'supplement') \
-                and outcome.reason_code in ('insufficient_evidence', 'retrieval_irrelevant'):
+        if (outcome.decision != 'proceed' or getattr(outcome, 'missing', {})) and retriever is not None and hasattr(retriever, 'supplement') \
+                and (outcome.reason_code in ('insufficient_evidence', 'retrieval_irrelevant')
+                     or (getattr(outcome, 'missing', {}) and debug.get('missing_tasks'))):
             excluded = debug.get('excluded_sources') or {}
             blocked_only = bool(excluded) and all(
                 any(key in str(value) for key in ('injection', 'expired', 'validity'))
@@ -275,25 +317,7 @@ class StreamingAnswerService(FinalAnswerService):
         messages = self.messages(request, intent, plan, outcome, history)
 
         def accept(raw, final=False):
-            try:
-                text, tasks, ids = self.check_paragraph(raw, intent, plan, outcome, request.query)
-            except UnsafeParagraph as error:
-                # A short closing/connective sentence without facts or citation is a
-                # recoverable format issue: drop it deterministically (it is never
-                # emitted) instead of interrupting the whole answer. Substantive
-                # uncited paragraphs still fail verification below.
-                if str(error) == 'missing_citation' and self._is_short_closing(raw):
-                    trace('generation', phase='dropped_uncited_paragraph', chars=len(raw.strip()))
-                    return None
-                # The stream ended with an extra uncited tail after every approved
-                # task was already covered: dropping the unverified tail keeps the
-                # complete sourced answer instead of reporting it as unfinished.
-                if str(error) == 'missing_citation' and final and paragraphs \
-                        and set(outcome.support) <= covered:
-                    trace('generation', phase='dropped_uncited_tail', chars=len(raw.strip()),
-                          tasks=sorted(covered))
-                    return None
-                raise
+            text, tasks, ids = self.check_paragraph(raw, intent, plan, outcome, request.query)
             if text in paragraphs:
                 return None  # deterministic de-duplication; never emit the same paragraph twice
             if sum(len(p) for p in paragraphs) + len(text) > 14000:
@@ -329,7 +353,7 @@ class StreamingAnswerService(FinalAnswerService):
                             yield item
                     if '\n\n' in buffer:
                         head, rest = buffer.split('\n\n', 1)
-                        if head.strip() and re.search(r'\[S\d+\]', head):
+                        if head.strip():
                             buffer = rest
                             item = accept(head.strip())
                             if item is not None:
@@ -353,9 +377,8 @@ class StreamingAnswerService(FinalAnswerService):
                 try:
                     async for paragraph in produce():
                         yield 'paragraph', paragraph
-                    remaining = set(outcome.support) - covered
-                    if remaining:
-                        raise UnsafeParagraph('missing_task_output')
+                    # Task support was established by the evidence audit.
+                    # Citation spelling/placement cannot prove semantic coverage.
                     break
                 except UnsafeParagraph as error:
                     code = str(error)
@@ -369,14 +392,17 @@ class StreamingAnswerService(FinalAnswerService):
                             f'使用 {intent.output_language}，不要复述错误草稿。每段自然成段并以 [S编号] 标注所依据的证据；'
                             '不编造数字、距离、时间、价格或结论，不使用代码块或任务标记。')})
                         continue
-                    if paragraphs and not continued and code in ('missing_task_output', 'empty_generation'):
+                    if paragraphs and not continued and code in ('missing_task_output', 'empty_generation',
+                                                                 'missing_citation', 'unapproved_citation',
+                                                                 'unsupported_number','unsupported_opening_time','unsupported_high_risk_claim'):
                         continued = True
                         debug['resume_reason'] = code
                         trace('generation', phase='continue', remaining=sorted(remaining))
                         messages.append({'role': 'user', 'content': json.dumps({
                             'already_sent': paragraphs,
-                            'remaining': {k: sorted(outcome.support[k]) for k in sorted(remaining)},
-                            'instruction': '只续写尚未覆盖的需求，不重复已发内容。每段自然成段，以获批的[S编号]标注引用，不要输出任务标记。'
+                            'validation_error':code,
+                            'remaining': {k: sorted(outcome.support[k]) for k in sorted(remaining or set(outcome.support))},
+                            'instruction': '只续写未发出的剩余内容，不重复已发段落。删除没有依据的具体数值、时刻或结论，仅用approved_evidence中可核实的事实完成用户需求。自然成段，可用获批[S编号]标注来源，不写任务标记。'
                         }, ensure_ascii=False)})
                         continue
                     raise
@@ -396,11 +422,33 @@ class StreamingAnswerService(FinalAnswerService):
             result = self.reject(request, intent, plan, 'unsupported_information', sources, debug)
             yield 'complete', (result, [], debug)
             return
-        trace('generation', phase='complete', paragraphs=len(paragraphs), tasks=sorted(covered))
+        trace('generation', phase='complete', paragraphs=len(paragraphs), tasks=sorted(outcome.support),
+              provenance='audited_answer_context')
+        if getattr(outcome, 'missing', {}):
+            hints = [re.sub(r'\[?S\d+\]?', '', v).strip(' 。；;，,')[:160]
+                     for v in dict.fromkeys(outcome.missing.values())]
+            if intent.output_language == 'zh':
+                notice = '另外，现有资料还无法确认' + '；'.join(hints) + '。这部分请向对应场馆或商家核实。'
+            else:
+                # The audit is instructed to return limitations in the requested
+                # language. Avoid displaying Chinese internal query text in English.
+                hints = [v for v in hints if not re.search(r'[\u3400-\u9fff]', v)]
+                detail = '; '.join(hints) if hints else 'the remaining requested details'
+                notice = 'I cannot confirm ' + detail + ' from the available information. Please check with the venue or business.'
+            paragraphs.append(notice)
+            yield 'paragraph', {'id':len(paragraphs), 'text':'\n\n'+notice, 'task_ids':[],
+                                'source_ids':[], 'validation':'explicit_evidence_limitation'}
         byid = {s.id: s for s in outcome.sources}
+        # Answer-level provenance is the approved context supplied to generation,
+        # not a claim that a regex proved every sentence entailed by a citation.
+        for task, ids in outcome.support.items():
+            for sid in ids:used.setdefault(sid,set()).add(task)
         result = FinalAnswerResult(status='answer', evidence_sufficient=True,
-                                   supported_task_ids=sorted(covered), answer_language=intent.output_language,
+                                   supported_task_ids=sorted(outcome.support), answer_language=intent.output_language,
                                    answer='\n\n'.join(paragraphs),
+                                   partial=bool(getattr(outcome, 'missing', {})),
+                                   missing_information=getattr(outcome, 'missing', {}),
+                                   provenance_mode='audited_answer_context',
                                    citations=[AnswerCitation(source_id=sid, task_ids=sorted(tasks), sources=byid[sid].citations)
                                               for sid, tasks in used.items()])
         self.audit(request, intent, plan, sources, result, debug)

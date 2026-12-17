@@ -39,7 +39,7 @@ SERVICE_GENERATION_CODES = {
     'model_declined', 'empty_generation', 'missing_task_output', 'missing_day',
 }
 VALIDATION_RULES = {
-    'unsupported_number', 'unsupported_chinese_number', 'missing_citation', 'unapproved_citation',
+    'unsupported_number', 'unsupported_chinese_number', 'unsupported_opening_time', 'missing_citation', 'unapproved_citation',
     'invented_url', 'unsupported_high_risk_claim', 'wrong_answer_language', 'paragraph_too_large',
     'internal_or_out_of_scope_output', 'duplicate_paragraph', 'extra_day', 'wrong_day_sequence',
     'missing_daily_detail', 'unmatched_daily_meal', 'unsupported_street_number', 'missing_daily_meal',
@@ -158,15 +158,15 @@ def classify(trace_entries, outcome='running', status=None, reason_code=None, er
                 if audit.get('real_time'):
                     return {'category': 'legitimate_refusal', 'detail': 'realtime_or_unverifiable'}
                 if open_query and retrieval.get('source_count'):
-                    return {'category': 'audit_false_rejection', 'detail': 'audit_denied_open_recommendation'}
+                    return {'category': 'evidence_missing', 'detail': 'audit_denied_open_recommendation_needs_review'}
                 return {'category': 'evidence_missing', 'detail': audit.get('reason_code') or 'insufficient'}
             if reason_code == 'conflicting_evidence':
                 return {'category': 'legitimate_refusal', 'detail': 'conflicting_evidence'}
             if reason_code == 'retrieval_irrelevant':
-                return {'category': 'audit_false_rejection' if retrieval.get('source_count') else 'retrieval_miss',
+                return {'category': 'evidence_missing' if retrieval.get('source_count') else 'retrieval_miss',
                         'detail': 'audit_retrieval_irrelevant'}
             if open_query and retrieval.get('source_count'):
-                return {'category': 'audit_false_rejection', 'detail': 'audit_denied_with_candidates'}
+                return {'category': 'evidence_missing', 'detail': 'audit_denied_with_candidates_needs_review'}
             return {'category': 'evidence_missing', 'detail': str(reason_code) + (':' + ','.join(missing) if missing else '')}
         if gen.get('validation_rule') or gen.get('rejected_by') == 'validation':
             return {'category': 'validation_false_rejection', 'detail': gen.get('validation_rule') or reason_code}

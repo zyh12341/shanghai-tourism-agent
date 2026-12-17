@@ -63,7 +63,7 @@ def test_default_stream_covers_tasks_without_post_answer_llm(tmp_path,name):
     assert all('task_' not in data['text'] for event,data in events if event=='paragraph')
 
 
-@pytest.mark.parametrize('name,reason',[('T5','out_of_scope'),('T6','out_of_scope'),('T10','insufficient_evidence'),('T12','retrieval_irrelevant'),('T15','intent_conflict'),('T16','intent_conflict'),('T17','out_of_scope'),('T9','insufficient_evidence')])
+@pytest.mark.parametrize('name,reason',[('T5','out_of_scope'),('T6','out_of_scope'),('T10','insufficient_evidence'),('T12','retrieval_irrelevant'),('T15','intent_conflict'),('T16','intent_conflict'),('T17','out_of_scope')])
 def test_deterministic_rejection_does_not_invoke_generation(tmp_path,name,reason):
     r,i,p,s,h=fixed_case(name);oracle=Oracle(None,[])
     service=StreamingAnswerService(Settings(answer_audit_path=str(tmp_path/'a')),oracle,'fixture')
@@ -154,11 +154,13 @@ def test_queue_budget_includes_start_interval_wait():
 class ByteStream(httpx.AsyncByteStream):
     def __init__(self,parts):self.parts=parts;self.closed=False
     async def __aiter__(self):
+        yield ('data: '+json.dumps({'type':'message_start','message':{'model':'claude-opus-5-5',
+                    'usage':{'input_tokens':100}}})+'\n\n').encode()
         for text in self.parts:
-            yield ('data: '+json.dumps({'choices':[{'delta':{'content':text}}]})+'\n\n').encode()
+            yield ('data: '+json.dumps({'type':'content_block_delta','delta':{'type':'text_delta','text':text}})+'\n\n').encode()
             await asyncio.sleep(.001)
-        yield b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20}}\n\n'
-        yield b'data: [DONE]\n\n'
+        yield b'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}\n\n'
+        yield b'data: {"type":"message_stop"}\n\n'
     async def aclose(self):self.closed=True
 
 
@@ -168,10 +170,14 @@ def test_normal_full_chain_is_three_actual_transport_calls_and_http_reuses_strea
         sent=[]
         async def handle(request):
             data=json.loads(request.content);sent.append(data)
-            if data['stream']:return httpx.Response(200,stream=ByteStream(['[task_1]09:00开放。[S1]\n\n']))
+            if data.get('stream'):return httpx.Response(200,stream=ByteStream(['[task_1]09:00开放。[S1]\n\n']))
             if len(sent)==1:
                 out=ParsedIntent(intent='fact',confidence=.9,reason='fixture',input_language='zh',output_language='zh',tasks=[t.model_dump() for t in p.tasks]).model_dump()
             else:out=allow(p,s).model_dump()
+            if request.url.path.endswith('/messages'):
+                return httpx.Response(200,json={'model':'claude-opus-5-5','stop_reason':'end_turn',
+                    'content':[{'type':'text','text':json.dumps(out,ensure_ascii=False)}],
+                    'usage':{'input_tokens':100,'output_tokens':50}})
             return httpx.Response(200,json={'choices':[{'message':{'content':json.dumps(out,ensure_ascii=False)},'finish_reason':'stop'}],'usage':{'prompt_tokens':100,'completion_tokens':50}})
         settings=Settings(classifier_mode='llm',llm_api_key='test',answer_audit_path=str(tmp_path/'a'))
         llm=LLMClient(settings,httpx.MockTransport(handle))
@@ -231,12 +237,14 @@ def test_wrong_city_and_bad_bindings_are_filtered_before_llm(tmp_path):
         assert run(check())[-1][1][0].status=='refuse' and not oracle.calls
 
 
-def test_missing_generated_task_is_interrupted_without_a_fake_success(tmp_path):
+def test_response_support_does_not_claim_semantic_coverage_from_citations(tmp_path):
     r,i,p,s,h=fixed_case('T4')
     oracle=Oracle(allow(p,s),['[task_1]固定测试，按资料安排三日路线。[S1]\n\n'])
     async def check():return [e async for e in StreamingAnswerService(Settings(answer_audit_path=str(tmp_path/'a')),oracle,'fixture').answer_events(r,i,p,s,h,[])]
-    events=run(check());assert events[-1][0]=='interrupted' and events[-1][1]['reason_code']=='missing_task_output'
-    assert not any(e=='complete' for e,_ in events)
+    events=run(check());assert events[-1][0]=='complete'
+    assert events[-1][1][0].provenance_mode=='audited_answer_context'
+    from scripts.evaluate_independent import group_coverage
+    assert not all(group_coverage([['restaurant'],['hotel']],events[-1][1][0].answer))
 
 
 def test_numeric_repair_only_before_delivery(tmp_path):

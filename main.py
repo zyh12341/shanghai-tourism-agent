@@ -29,6 +29,11 @@ def create_app(settings=None,agent=None):
     settings=settings or Settings.load()
     agent=agent or (DemoAgent() if settings.mode == "demo" else TourismAgent(settings))
     sessions=SessionStore()
+    # Capture this build at app creation. Reading Git HEAD in /health would
+    # falsely describe an old Python process as running freshly edited code.
+    build_files = sorted((ROOT/'agent').glob('*.py')) + sorted((ROOT/'tools').glob('*.py'))
+    build_files += sorted((ROOT/'core').glob('*.py')) + sorted((ROOT/'prompts').glob('*.md'))
+    build_id = hashlib.sha256(b''.join(p.name.encode()+p.read_bytes() for p in build_files)).hexdigest()[:16]
 
     @asynccontextmanager
     async def lifespan(app):
@@ -46,7 +51,7 @@ def create_app(settings=None,agent=None):
 
     @app.get('/api/health')
     async def health():
-        return {'status':'ok','mode':settings.mode,'llm_configured':bool(settings.llm_api_key and settings.llm_base_url),
+        return {'status':'ok','mode':settings.mode,'build_id':build_id,'llm_configured':bool(settings.llm_api_key and settings.llm_base_url),
             'models':{'classify':settings.classify_model,'parser':settings.parser_model,'generation':settings.generation_model,
                       'web':settings.web_model,'evidence_audit':settings.evidence_audit_model,
                       'answer_guard':settings.answer_guard_model,'answer_review':settings.answer_review_model},

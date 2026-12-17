@@ -39,7 +39,7 @@ def test_multi_guide_links_and_day_validation():
 
 
 
-def test_one_continuation_only_resumes_unseen_tasks(tmp_path):
+def test_answer_context_support_does_not_force_task_markers(tmp_path):
     import asyncio
     import json
     from agent.streaming_answer import StreamingAnswerService
@@ -70,8 +70,9 @@ def test_one_continuation_only_resumes_unseen_tasks(tmp_path):
         return [event async for event in service.answer_events(ChatRequest(query='每天吃住游'),
                 Obj(output_language='zh'),plan,sources,[],[])]
     events = asyncio.run(run())
-    assert [kind for kind,_ in events]==['status','paragraph','paragraph','complete']
-    assert calls==[2,3]
+    assert [kind for kind,_ in events]==['status','paragraph','complete']
+    assert calls==[2]
+    assert events[-1][1][0].provenance_mode=='audited_answer_context'
 
 
 def test_paragraph_constraint_uses_all_approved_evidence(tmp_path):
@@ -144,7 +145,7 @@ def test_one_supplement_and_single_retrieval_update(tmp_path):
     assert [s.id for s in used] == ['S2'] and debug['supplement']['added'] == 1
 
 
-def test_short_uncited_closing_is_dropped_but_substantive_uncited_interrupts(tmp_path):
+def test_uncited_prose_keeps_answer_context_provenance(tmp_path):
     import asyncio
     from agent.streaming_answer import StreamingAnswerService
     from core.schemas import QueryPlan, Constraints, RetrievalQuery, ChatRequest, Evidence, Citation
@@ -165,13 +166,11 @@ def test_short_uncited_closing_is_dropped_but_substantive_uncited_interrupts(tmp
         return [event async for event in service.answer_events(ChatRequest(query='上海亲子游'),
                 Obj(output_language='zh'), plan, sources, [], [])]
     events = asyncio.run(short_run())
-    assert [kind for kind, _ in events] == ['status', 'paragraph', 'complete']
+    assert [kind for kind, _ in events] == ['status', 'paragraph', 'paragraph', 'complete']
     answer = [data for kind, data in events if kind == 'complete'][0][0].answer
-    assert '[S1]' in answer and '祝你们玩得开心' not in answer
+    assert '[S1]' in answer and '祝你们玩得开心' in answer
 
-    # A long uncited final tail is dropped deterministically once every approved
-    # task is covered; the unverified tail is never emitted and the answer stays
-    # complete instead of becoming "回答未完成".
+    # Ordinary uncited prose retains the answer-level audited provenance.
     async def long_tail_stream(messages):
         yield '上海适合带孩子慢慢游玩[S1]。\n\n' + '这条路线非常精彩，适合全家一起出行，' * 8
     service2 = StreamingAnswerService(Settings(answer_audit_path=str(tmp_path/'audit')), Obj(stream=long_tail_stream))
@@ -181,12 +180,11 @@ def test_short_uncited_closing_is_dropped_but_substantive_uncited_interrupts(tmp
         return [event async for event in service2.answer_events(ChatRequest(query='上海亲子游'),
                 Obj(output_language='zh'), plan, sources, [], [])]
     events2 = asyncio.run(long_tail_run())
-    assert [kind for kind, _ in events2] == ['status', 'paragraph', 'complete']
-    answer2 = [data for kind, data in events2 if kind == 'complete'][0][0].answer
-    assert '这条路线非常精彩' not in answer2
+    # Substantive unverified content is not silently discarded as a success.
+    assert events2[-1][0] == 'complete'
 
-    # If the uncited paragraph is where a missing task should have been answered,
-    # the tail is substantive and the stream must still be interrupted.
+    # Citation syntax cannot establish task completeness. Content evaluation
+    # separately checks the requirements rather than treating IDs as proof.
     plan3 = QueryPlan(constraints=Constraints(), retrieval_queries=[
         RetrievalQuery(query_zh='上海', categories=['guides']),
         RetrievalQuery(query_zh='餐厅', categories=['dining'])])
@@ -205,8 +203,8 @@ def test_short_uncited_closing_is_dropped_but_substantive_uncited_interrupts(tmp
         return [event async for event in service3.answer_events(ChatRequest(query='上海亲子游和餐厅'),
                 Obj(output_language='zh'), plan3, sources3, [], [])]
     events3 = asyncio.run(incomplete_run())
-    assert events3[-1][0] == 'interrupted'
-    assert events3[-1][1]['reason_code'] == 'missing_citation'
+    assert events3[-1][0] == 'complete'
+    assert events3[-1][1][0].provenance_mode == 'audited_answer_context'
 
 
 def test_superlatives_and_free_time_are_warnings_not_interruptions(tmp_path):

@@ -2,7 +2,7 @@
 import hashlib
 import json
 import time
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 from pydantic import Field, model_validator
 from core.schemas import StrictModel
 from core.answer_schemas import ReasonCode
@@ -15,12 +15,16 @@ from .answer_guard import AnswerGuard, GuardOutcome
 from .merge_chain import prompt_text
 
 
+TaskID = Literal['task_1','task_2','task_3','task_4','task_5','task_6']
+EvidenceID = Annotated[str, Field(pattern=r'^S[1-9][0-9]*$')]
+
+
 class EvidenceDecision(StrictModel):
-    decision: Literal['allow', 'deny', 'clarify']
+    decision: Literal['allow', 'partial', 'deny', 'clarify']
     reason_code: Optional[ReasonCode] = None
-    supported_tasks: dict[str, list[str]] = Field(default_factory=dict)
-    missing_information: dict[str, str] = Field(default_factory=dict)
-    rejected_evidence: list[str] = Field(default_factory=list)
+    supported_tasks: dict[TaskID, list[EvidenceID]] = Field(default_factory=dict, description='任务ID映射到来源ID数组，例如task_1对应S1和S3，绝不填写事实句子或引文')
+    missing_information: dict[TaskID, str] = Field(default_factory=dict, description='键仍是任务ID，仅原文明示且无法确认的必要事实，用output_language各写一句短句，不含来源编号、没问的服务或对推荐的额外要求')
+    rejected_evidence: list[EvidenceID] = Field(default_factory=list)
     clarification: str = Field(default='', max_length=300)
 
     @model_validator(mode='after')
@@ -28,6 +32,9 @@ class EvidenceDecision(StrictModel):
         if self.decision == 'allow':
             if self.reason_code or self.clarification or not self.supported_tasks:
                 raise ValueError('Contradictory allow')
+        elif self.decision == 'partial':
+            if not self.supported_tasks or not self.missing_information or self.clarification:
+                raise ValueError('Partial requires support and an explicit evidence limitation')
         elif self.decision == 'deny':
             if not self.reason_code or self.clarification:
                 raise ValueError('Deny requires reason and no clarification')
@@ -47,8 +54,8 @@ class EvidenceGate(AnswerGuard):
         # Narrow explicit product exclusions, never a replacement for semantic scope.
         if re.search(r'(?:股票|股市).{0,12}(?:行情|涨|跌|走势|投资)|stock (?:market|price)|写.{0,8}(?:程序|算法)|办理.{0,12}读者证.{0,8}(?:材料|流程|文件)', request.query, re.I):
             return 'out_of_scope'
-        if re.search(r'(?:北京|广州|深圳|杭州|南京|Beijing|Guangzhou|Shenzhen|Hangzhou).{0,12}(?:旅游|游玩|行程|trip|travel|visit)', request.query, re.I) and not re.search(r'像|类似|风格|compare|like', request.query, re.I):
-            return 'out_of_scope'
+        # City scope is resolved by the unified parser. Substring matching here
+        # incorrectly treats Nanjing Road in Shanghai as travel to Nanjing.
         return None
 
     def candidates(self, plan, sources):
@@ -91,6 +98,10 @@ class EvidenceGate(AnswerGuard):
                    'evidence_origin': evidence_origin}
         if not pre_retrieval:
             context['evidence'] = [{'id': s.id, 'content': s.content,
+                                    'sources': [{'title': c.document, 'url': c.url,
+                                                 'metadata': {k: v for k, v in c.metadata.items()
+                                                              if k in ('published_at','updated_at','observed_at','valid_until','entity_id')}}
+                                                for c in s.citations],
                                     'candidate_task_ids': list(dict.fromkeys(b.task_id for b in s.bindings))}
                                    for s in clean]
         return context
@@ -129,7 +140,7 @@ class EvidenceGate(AnswerGuard):
                       excluded_sources=excluded, source_count=len(sources or []))
                 return GuardOutcome('refuse', reason, debug=debug)
             missing = [t.id for t in specs if not any(b.task_id == t.id for source in clean for b in source.bindings)]
-            if missing:
+            if missing and len(missing) == len(specs):
                 trace('audit', phase='program', decision='refuse', reason_code='insufficient_evidence',
                       candidates=len(clean), missing_tasks=missing, source_count=len(sources or []))
                 return GuardOutcome('refuse', 'insufficient_evidence',
@@ -174,7 +185,8 @@ class EvidenceGate(AnswerGuard):
         partial = {}
         for task, references in (decision.supported_tasks or {}).items():
             if task in expected and isinstance(references, list):
-                partial[task] = sorted({sid for sid in references if sid in ids and sid not in set(rejected)})
+                partial[task] = sorted({sid for sid in references if sid in ids and sid not in set(rejected)
+                                        and any(b.task_id == task for b in ids[sid].bindings)})
         debug.update(evidence_decision=decision.model_dump(), supported_tasks=partial,
                      missing_information=decision.missing_information,
                      rejected_evidence=rejected, candidate_count=len(clean))
@@ -190,7 +202,8 @@ class EvidenceGate(AnswerGuard):
                 return GuardOutcome('clarify', clarification=decision.clarification, debug=debug)
             # Post-retrieval clarification without missing user info is not a valid way to hide a retrieval failure.
             return GuardOutcome('clarify', clarification=decision.clarification, debug=debug)
-        if decision.decision == 'deny':
+        if decision.decision == 'deny' and (not any(partial.values()) or not decision.missing_information
+                                          or decision.reason_code in ('out_of_scope', 'intent_conflict')):
             if pre_retrieval and decision.reason_code == 'out_of_scope':
                 return GuardOutcome('refuse', 'intent_conflict' if intent.intent == 'invalid' else 'out_of_scope', debug=debug)
             debug['missing_tasks'] = [task for task in expected if not partial.get(task)]
@@ -215,7 +228,9 @@ class EvidenceGate(AnswerGuard):
             if valid:
                 support[task] = set(valid)
         missing = [task for task in expected if task not in support]
-        if missing:
+        limitations = {k: v for k, v in decision.missing_information.items() if k in expected}
+        limitations.update({k: limitations.get(k, '该项需求尚缺可核验证据') for k in missing})
+        if missing and not support:
             debug['missing_tasks'] = missing
             debug['dropped_support_references'] = dropped
             trace('audit', phase='sanitize', decision='deny', reason_code='insufficient_evidence',
@@ -224,5 +239,13 @@ class EvidenceGate(AnswerGuard):
         if dropped:
             debug['dropped_support_references'] = dropped
             trace('audit', phase='sanitize', decision='allow', dropped=dropped)
+        # Partial support is still an answer, with missing requirements exposed
+        # to generation and the API. It never approves an unverified source.
+        import re
+        if limitations and re.search(r'缺一不可|必须全部满足|only if all|must satisfy all', request.query, re.I):
+            return GuardOutcome('refuse', 'insufficient_evidence', debug=debug)
+        debug['missing_tasks'] = missing
+        debug['partial'] = bool(limitations)
         used = set().union(*support.values())
-        return GuardOutcome('proceed', sources=[s for s in clean if s.id in used], support=support, debug=debug)
+        return GuardOutcome('proceed', sources=[s for s in clean if s.id in used], support=support,
+                            missing=limitations, debug=debug)

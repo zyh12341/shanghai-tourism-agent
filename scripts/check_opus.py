@@ -81,6 +81,13 @@ async def run(args):
                     stop.set()
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://localhost') as client:
+            health=(await client.get('/api/health')).json()
+            target.with_name(target.stem+'_meta.json').write_text(json.dumps({
+                'run':args.run,'health':health,'parallel_requests':args.jobs,
+                'llm_concurrency':s.llm_max_concurrency,'llm_min_interval':s.llm_min_interval,
+                'dify_top_k':s.dify_top_k,'dify_score':s.dify_score,
+                'evidence_budget':s.answer_max_sources,'expected_rows':sum(len(v) for v in groups.values())
+            },ensure_ascii=False,indent=2),'utf8')
             await asyncio.gather(*(conversation(k,v) for k,v in groups.items()))
         print('web_candidates', [len(v[1]) for v in app.state.agent.retriever.web.cache.values()])
 

@@ -2,7 +2,7 @@
 
 面向中英文游客的上海文旅问答与行程规划课程项目。用自然语言描述天数、预算、同行人和偏好，助手将独立需求拆为中文检索任务，按证据筛选并生成旅行建议。支持中英文混合提问、连续追问、流式输出和中断。
 
-[Opus 5.5 真实问答回归报告](docs/OPUS_EVALUATION.md)
+[本轮审核与回答改进报告](docs/AGENT_REVIEW_AND_IMPROVEMENT.md) · [历史 Opus 回归报告](docs/OPUS_EVALUATION.md)
 
 ![桌面端首页](docs/home.png)
 

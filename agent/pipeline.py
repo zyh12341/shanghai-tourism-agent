@@ -203,7 +203,7 @@ class TourismAgent:
                         yield 'sources',{'sources':[],'warnings':warnings}
                         yield 'delta',{'text':final.answer}
                     result=ChatResult(answer=final.answer,original_query=request.query,intent=intent,plan=plan,sources=approved,warnings=warnings,mode=self.s.mode,
-                                      answer_result={**final.model_dump(),'validation_mode':'pre_audit_light_program_checks'})
+                                      answer_result={**final.model_dump(),'validation_mode':'pre_audit_answer_context'})
                     yield 'final',result.model_dump()
                 elif event=='clarify':
                     plan.needs_clarification=True;plan.clarification=data

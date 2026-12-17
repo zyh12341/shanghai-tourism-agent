@@ -212,7 +212,8 @@ def test_audit_cross_task_or_unknown_references_are_sanitized_not_refused():
     # insufficient_evidence (deterministic refusal), not unsupported_information.
     judge = Judge(EvidenceDecision(decision='allow', supported_tasks={'task_1': ['S2'], 'task_2': ['S2']}))
     outcome = asyncio.run(EvidenceGate(Settings(), judge).evaluate(request, intent, plan, records, [], []))
-    assert outcome.decision == 'refuse' and outcome.reason_code == 'insufficient_evidence'
+    assert outcome.decision == 'proceed' and outcome.support == {'task_2': {'S2'}}
+    assert 'task_1' in outcome.missing
     assert outcome.debug['missing_tasks'] == ['task_1']
     # Unknown rejected_evidence IDs are advisory noise, not a veto: drop them
     # deterministically and keep the auditor's approval for the valid evidence.
@@ -224,7 +225,8 @@ def test_audit_cross_task_or_unknown_references_are_sanitized_not_refused():
     judge = Judge(EvidenceDecision(decision='allow', supported_tasks={'task_1': ['S1'], 'task_2': ['S2']},
                                    rejected_evidence=['S2']))
     outcome = asyncio.run(EvidenceGate(Settings(), judge).evaluate(request, intent, plan, records, [], []))
-    assert outcome.decision == 'refuse' and outcome.reason_code == 'insufficient_evidence'
+    assert outcome.decision == 'proceed' and outcome.support == {'task_1': {'S1'}}
+    assert 'task_2' in outcome.missing
 
 
 def test_diagnostics_classifies_refusals_before_interruption_branch():
@@ -238,7 +240,7 @@ def test_diagnostics_classifies_refusals_before_interruption_branch():
              {'stage': 'retrieval', 'source_count': 5},
              {'stage': 'audit', 'phase': 'llm', 'decision': 'deny', 'reason_code': 'insufficient_evidence'}]
     result = classify(audit, 'refuse', status='refuse', reason_code='insufficient_evidence')
-    assert result['category'] == 'audit_false_rejection'
+    assert result['category'] == 'evidence_missing'
 
 
 def test_declined_services_are_not_treated_as_out_of_scope():

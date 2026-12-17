@@ -262,6 +262,26 @@ class DifyRetriever:
             local = local_records(area, routes)
             if local:
                 good.insert(0, local)
+        # A broad dining query can return only one neighbourhood. Look up a few
+        # route neighbourhoods in the existing read-only catalog before auditing.
+        # This uses the same data, keeps task bindings, and makes no model call.
+        if catalog and plan.constraints.duration_days:
+            from .route_context import route_focus
+            nearby_groups = []
+            for spec in specs:
+                if 'dining' not in spec.categories:
+                    continue
+                dataset = self.s.datasets.get('dining')
+                if not dataset or not catalog.has_dataset(dataset):
+                    continue
+                binding = {'task_id':spec.id,'query_zh':spec.query_zh,'category':'dining','dataset_id':dataset}
+                for stop in route_focus(plan, good):
+                    rows = catalog.expand(stop+' '+spec.query_zh, 'dining', dataset, top_entities=2, max_blocks=1)
+                    hits=[self._row_evidence(row,binding,datetime.now(timezone.utc).isoformat()) for row in rows
+                          if matches_area(row['text'],stop) and '地址' in row['text']]
+                    if area:hits=[s for s in hits if self._area_allows(s,area)]
+                    if hits:nearby_groups.append(hits[:2])
+            good = nearby_groups + good
         sources = deduplicate(good, limit=self.s.answer_max_sources, reserve_tasks=[t.id for t in specs])
         if sum(len(g) for g in good) > len(sources):
             warnings.append(f'retrieval_deduplicated_or_limited_to_{self.s.answer_max_sources}')
@@ -313,7 +333,7 @@ class DifyRetriever:
                 meta.append((spec, category, dataset, query, binding))
         if not requests:
             return list(sources), 0, warnings
-        trace('supplement_start', tasks=sorted(specs[t] for t in (task_ids or specs)), hints=hints or {})
+        trace('supplement_start', tasks=sorted(t for t in (task_ids or specs) if t in specs), hints=hints or {})
         results = await asyncio.gather(*requests, return_exceptions=True)
         catalog = self.catalog()
         groups = []
