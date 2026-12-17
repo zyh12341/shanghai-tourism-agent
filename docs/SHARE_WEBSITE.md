@@ -1,6 +1,18 @@
 # 将上海漫游分享给其他电脑和手机
 
-本机已配置无需注册的 localhost.run HTTPS 隧道。公网请求经过只开放访客功能的8002端口网关，再调用现有8001端口Agent。Dify继续在本机运行。
+本机支持ngrok固定开发域名，以及localhost.run临时域名。公网请求经过只开放访客功能的8002端口网关，再调用现有8001端口Agent。Dify继续在本机运行。
+
+## 固定网址和重启后恢复
+
+当前Windows账号已配置名为 `ShanghaiGuide AutoStart.lnk` 的登录启动项。登录Windows后，后台程序等待Dify初始化接口正常，以及本机ngrok授权完成，再启动网站和固定隧道。它不会替用户启动Docker、修改Dify模型配置或要求登录Dify管理页面。Dify API能正常提供服务即可。
+
+只需首次完成以下账号准备。注册并登录 https://dashboard.ngrok.com/signup ，在控制台找到Your Authtoken。双击项目目录 `ConfigureNgrok.bat`，在本机终端粘贴Token，输入会隐藏。Token存入Git忽略的 `.cache/public/ngrok.yml`，不发到聊天、不写入代码。自动程序会在Dify就绪后启动，地址写入 `Website-Address.txt`。
+
+ngrok免费账号分配的开发域名与账号绑定，重启客户端后仍可使用。免费版有用量限制，初次浏览可能出现服务提示页，需要点击Visit。详见 [ngrok官方免费计划说明](https://ngrok.com/docs/pricing-limits/free-plan-limits)。
+
+Windows启动项通过当前用户的Startup目录注册，免管理员权限和Windows密码。日志为 `.cache/public/auto-share.log`。只有登录Windows后自动恢复，开机停留在登录界面时不会运行。尚未进行真实整机重启验收。
+
+双击 `StopSharing.bat` 会抑制本次Windows会话内的自动重启。需要恢复时手动运行 `ShareWebsite.bat`，或下次登录Windows。移除自动恢复时可删除Windows启动目录中的 `ShanghaiGuide AutoStart.lnk`，保留项目和Dify即可。
 
 ## 日常使用
 
@@ -10,7 +22,7 @@
 4. 保持分享程序运行。其他人可直接用电脑或手机浏览器打开该网址。
 5. 需要关闭公网入口时双击 `StopSharing.bat`。Dify继续运行，启动分享前就存在的Agent也会保留。
 
-本轮由编程助手启动的分享程序在后台运行，仍可通过 `StopSharing.bat` 关闭。无需同时再开一个分享程序，重复运行会提示已启动。
+分享程序可在后台运行，仍可通过 `StopSharing.bat` 关闭。无需同时再开一个分享程序，重复运行会提示已启动。未配置ngrok时手动启动会使用临时域名，自动登录启动只接受已授权的ngrok固定入口。
 
 ## 地址和可用性
 

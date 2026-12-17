@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 import re
 import shutil
@@ -100,9 +101,12 @@ def main():
         stop_file.touch()
         print('Stopping website sharing. Dify is kept running.', flush=True)
         return
+    use_ngrok = '--ngrok' in sys.argv or (CACHE/'ngrok.yml').exists()
     ssh = shutil.which('ssh')
-    if not ssh:
+    if not use_ngrok and not ssh:
         raise RuntimeError('Windows OpenSSH Client is required')
+    if use_ngrok and not (CACHE/'ngrok.yml').exists():
+        raise RuntimeError('Run ConfigureNgrok.bat once to authorize the fixed website')
     lock_path = CACHE/'share.lock'
     lock = lock_path.open('a+b')
     if os.name == 'nt':
@@ -126,7 +130,7 @@ def main():
         for child in reversed(CHILDREN):
             terminate_child(child)
     threading.Thread(target=watch_stop, daemon=True).start()
-    known = host_key(shutil.which('ssh-keyscan'), shutil.which('ssh-keygen'))
+    known = None if use_ngrok else host_key(shutil.which('ssh-keyscan'), shutil.which('ssh-keygen'))
     try:
         with httpx.Client(timeout=3, trust_env=False) as client:
             ensure_server(client, 'main', 8001)
@@ -141,6 +145,9 @@ def main():
                '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3',
                '-o', 'StrictHostKeyChecking=yes', '-o', f'UserKnownHostsFile={known}',
                '-R', '80:127.0.0.1:8002', 'nokey@localhost.run']
+    if use_ngrok:
+        command = [str(CACHE/'bin/ngrok.exe'), 'http', 'http://127.0.0.1:8002',
+                   '--config', str(CACHE/'ngrok.yml'), '--log', 'stdout', '--log-format', 'json']
     try:
         while not stop_file.exists():
             child = spawn(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -149,15 +156,25 @@ def main():
                 clean = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', line).strip()
                 with (CACHE/'tunnel.log').open('a', encoding='utf-8') as log:
                     log.write(clean+'\n')
-                urls = re.findall(r'https://[a-zA-Z0-9.-]+', clean)
+                urls = []
+                if use_ngrok:
+                    try:
+                        entry = json.loads(clean)
+                        url = entry.get('url', '')
+                        if entry.get('msg') == 'started tunnel' and url.startswith('https://'):
+                            urls = [url]
+                    except ValueError:
+                        pass
+                else:
+                    urls = re.findall(r'https://[a-zA-Z0-9.-]+', clean)
                 for url in urls:
-                    if not re.fullmatch(r'https://(?:[a-z0-9-]+(?:\.app)?\.lhr\.life|[a-z0-9-]+\.localhost\.run)', url) or url == 'https://admin.localhost.run':
+                    if not use_ngrok and (not re.fullmatch(r'https://(?:[a-z0-9-]+(?:\.app)?\.lhr\.life|[a-z0-9-]+\.localhost\.run)', url) or url == 'https://admin.localhost.run'):
                         continue
                     (CACHE/'url.txt').write_text(url, encoding='utf-8')
                     with (ROOT/'Website-Address.txt').open('w', encoding='utf-8') as f:
                         f.write('上海漫游公网地址 / Shanghai Guide public URL\n\n'+url+'\n\n'
                                 '电脑、Dify、Agent 和分享程序须保持运行。\n'
-                                '免费地址可能变化，请以本文件最新地址为准。\n')
+                                + ('ngrok账号开发域名，重启后可继续使用。\n' if use_ngrok else '免费地址可能变化，请以本文件最新地址为准。\n'))
                     print('PUBLIC WEBSITE: '+url, flush=True)
             if not stop_file.exists():
                 print('Tunnel disconnected. Reconnecting in 10 seconds...', flush=True)
