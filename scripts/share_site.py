@@ -107,14 +107,16 @@ def main():
     lock = lock_path.open('a+b')
     if os.name == 'nt':
         import msvcrt
-        lock.seek(0)
-        if not lock.read(1):
-            lock.write(b'1'); lock.flush()
-        lock.seek(0)
         try:
+            # Reading a byte already locked by another Windows process also
+            # raises PermissionError. Check size without reading that byte.
+            if lock_path.stat().st_size == 0:
+                lock.write(b'1'); lock.flush()
+            lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             print('Website sharing is already running. See Website-Address.txt.', flush=True)
+            lock.close()
             return
     stop_file.unlink(missing_ok=True)
     (CACHE/'supervisor.pid').write_text(str(os.getpid()), encoding='ascii')
