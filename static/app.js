@@ -84,7 +84,7 @@ $('locale').onclick = () => {
 render();
 async function connect() {
   try {
-    const r = await fetch('/api/health');
+    const r = await fetch('/api/health',{headers:{'ngrok-skip-browser-warning':'1'}});
     if (!r.ok) throw Error();
     const h = await r.json();
     statusKey = h.mode === 'demo' ? 'offline' : h.mode === 'mock' ? 'mock'

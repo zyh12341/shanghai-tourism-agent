@@ -10,7 +10,11 @@
 
 ngrok免费账号分配的开发域名与账号绑定，重启客户端后仍可使用。免费版有用量限制，初次浏览可能出现服务提示页，需要点击Visit。详见 [ngrok官方免费计划说明](https://ngrok.com/docs/pricing-limits/free-plan-limits)。
 
-Windows启动项通过当前用户的Startup目录注册，免管理员权限和Windows密码。日志为 `.cache/public/auto-share.log`。只有登录Windows后自动恢复，开机停留在登录界面时不会运行。尚未进行真实整机重启验收。
+Windows启动项通过当前用户的Startup目录注册，免管理员权限和Windows密码。日志为 `.cache/public/auto-share.log`。只有登录Windows后自动恢复，开机停留在登录界面时不会运行。已实际模拟停止全部网站进程并通过该启动项恢复，域名保持不变。还验证了网关异常退出后自动恢复，尚未进行真实整机重启验收。
+
+ngrok子进程使用独立环境，清除启动器继承的HTTP_PROXY、HTTPS_PROXY等代理变量，避免免费账号触发ERR_NGROK_9009。该处理不修改系统环境，也不影响模型客户端或其他程序。若当前网络无法直接连接ngrok，仍可能无法上线，需要排查网络。
+
+分享程序每15秒检查本地Agent和网关，异常退出后尝试拉起。程序或Windows重启会丢失内存中的对话上下文，固定域名仍保持。
 
 双击 `StopSharing.bat` 会抑制本次Windows会话内的自动重启。需要恢复时手动运行 `ShareWebsite.bat`，或下次登录Windows。移除自动恢复时可删除Windows启动目录中的 `ShanghaiGuide AutoStart.lnk`，保留项目和Dify即可。
 

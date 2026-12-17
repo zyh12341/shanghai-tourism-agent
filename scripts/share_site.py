@@ -19,6 +19,13 @@ CHILDREN = []
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+def ngrok_environment():
+    # The free ngrok agent connects directly. Inheriting a launcher HTTP proxy
+    # would require a different ngrok plan. Leave every other process alone.
+    proxy_keys = {'http_proxy', 'https_proxy', 'all_proxy', 'http_proxy_env', 'https_proxy_env'}
+    return {key: value for key, value in os.environ.items() if key.lower() not in proxy_keys}
+
+
 def terminate_child(child):
     if child.poll() is not None:
         return
@@ -124,9 +131,12 @@ def main():
             return
     stop_file.unlink(missing_ok=True)
     (CACHE/'supervisor.pid').write_text(str(os.getpid()), encoding='ascii')
+    shutting_down = threading.Event()
     def watch_stop():
-        while not stop_file.exists():
-            time.sleep(1)
+        while not stop_file.exists() and not shutting_down.wait(1):
+            pass
+        if shutting_down.is_set():
+            return
         for child in reversed(CHILDREN):
             terminate_child(child)
     threading.Thread(target=watch_stop, daemon=True).start()
@@ -136,8 +146,24 @@ def main():
             ensure_server(client, 'main', 8001)
             ensure_server(client, 'public_web', 8002)
     except BaseException:
+        shutting_down.set()
         stop_children()
         raise
+    def watch_servers():
+        # Recover an Agent/gateway crash without rotating or restarting ngrok.
+        with httpx.Client(timeout=3, trust_env=False) as client:
+            while not shutting_down.wait(15):
+                if stop_file.exists():
+                    return
+                for module, port in (('main', 8001), ('public_web', 8002)):
+                    if healthy(client, port):
+                        continue
+                    try:
+                        print(f'Recovering local {module} on {port}', flush=True)
+                        ensure_server(client, module, port)
+                    except Exception:
+                        print(f'Local {module} is not ready; retrying shortly', flush=True)
+    threading.Thread(target=watch_servers, daemon=True).start()
     print('Public gateway ready. Connecting HTTPS tunnel...', flush=True)
     command = [ssh, '-F', 'none', '-T', '-o', 'BatchMode=yes',
                '-o', 'IdentitiesOnly=yes', '-o', 'IdentityFile=none',
@@ -151,7 +177,8 @@ def main():
     try:
         while not stop_file.exists():
             child = spawn(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding='utf-8', errors='replace')
+                          text=True, encoding='utf-8', errors='replace',
+                          env=ngrok_environment() if use_ngrok else None)
             for line in child.stdout:
                 clean = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', line).strip()
                 with (CACHE/'tunnel.log').open('a', encoding='utf-8') as log:
@@ -183,6 +210,7 @@ def main():
                         break
                     time.sleep(1)
     finally:
+        shutting_down.set()
         stop_children()
         lock.close()
         (CACHE/'url.txt').unlink(missing_ok=True)
