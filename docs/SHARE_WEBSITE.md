@@ -1,0 +1,37 @@
+# 将上海漫游分享给其他电脑和手机
+
+本机已配置无需注册的 localhost.run HTTPS 隧道。公网请求经过只开放访客功能的8002端口网关，再调用现有8001端口Agent。Dify继续在本机运行。
+
+## 日常使用
+
+1. 保持电脑联网，启动Docker和Dify。
+2. 双击项目目录中的 `ShareWebsite.bat`。已有Agent服务会被复用，否则程序自动启动。
+3. 等待出现 `PUBLIC WEBSITE`。打开同目录 `Website-Address.txt`，复制里面的网址发给别人。
+4. 保持分享程序运行。其他人可直接用电脑或手机浏览器打开该网址。
+5. 需要关闭公网入口时双击 `StopSharing.bat`。Dify继续运行，启动分享前就存在的Agent也会保留。
+
+本轮由编程助手启动的分享程序在后台运行，仍可通过 `StopSharing.bat` 关闭。无需同时再开一个分享程序，重复运行会提示已启动。
+
+## 地址和可用性
+
+免费隧道共享带宽，可能限速、断线或定期更换域名。程序会自动重连，并更新 `Website-Address.txt`。该地址适合临时课程演示，不能承诺永久有效。电脑休眠、断网或关闭后网站将不可用。本程序不修改Windows电源设置或开机自启。
+
+规则来自 [localhost.run基础说明](https://localhost.run/docs) 和 [免费服务说明](https://localhost.run/docs/free-tier)。
+
+## 已实现的访问保护
+
+- 公网只开放首页、两份静态资源、必要的状态检查和访客流式问答。
+- `/docs`、`/openapi.json`、开发版问答、来源与诊断记录不对公网开放。
+- 网关强制使用reader模式，剔除内部指标、计划、案例和来源事件。模型密钥仅在本机后端使用。
+- 访客Cookie使用随机标识，并在后端重新生成用户身份。同名session也不会让不同访客共享对话。
+- 默认最多4个同时处理的请求，每个访客每小时30次、整个分享入口每小时200次。超出时返回429，页面提示稍后重试。
+- 计数保存在内存，重启后清零。更换Cookie可绕过单访客限制，但不能绕过当前进程的全局限制。
+- 隧道会终止HTTPS，因此运营方会经手网页和对话流量。不要在演示中输入个人敏感信息。
+
+## 验证与排查
+
+自动化网关测试为 `python -m pytest tests/test_public_web.py -q`。
+
+公网真实问答检查为 `python scripts/verify_public_site.py`，会调用现有模型和Dify，使用当前最新地址并保存 `reports/PUBLIC_WEBSITE_SMOKE.json`。该脚本包含中文、英文、多轮追问及域外拒答检查。
+
+本机运行日志保存在 `.cache/public/`。`share.out.log`记录公网地址，`share.err.log`记录启动错误，`public_web.log`记录网关启动状态，`tunnel.log`记录穿透连接与免费服务限速提示。上述缓存、实际公网地址、密钥均不会提交到Git。

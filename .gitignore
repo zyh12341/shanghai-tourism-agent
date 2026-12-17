@@ -6,6 +6,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .cache/
+Website-Address.txt
 logs/
 training/intent_classifier/models/
 training/intent_classifier/outputs/

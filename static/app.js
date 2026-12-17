@@ -167,7 +167,7 @@ form.onsubmit = async e => {
   try {
     const response = await fetch('/api/chat/stream?reader=true',{method:'POST',signal:controller.signal,
       headers:{'Content-Type':'application/json'},body:JSON.stringify({query,user_id:user,session_id:session,output_language:$('language').value || null})});
-    if (!response.ok) throw Error();
+    if (!response.ok) throw Error(response.status===429?'busy':'http');
     await readStream(response.body,(type,data)=>{
       const follow = document.documentElement.scrollHeight - innerHeight - scrollY < 100;
       if (type==='status') label(progress,...(stages[data.stage] || '正在整理 / Preparing').split(' / '));
@@ -190,6 +190,7 @@ form.onsubmit = async e => {
     if (!complete && !failed) throw Error();
   } catch (err) {
     if (err.name==='AbortError') label(progress,'已停止','Stopped');
+    else if (err.message==='busy') label(progress,'当前访问较多或已达到体验次数，请稍后再试。','The service is busy or the request limit was reached. Please try later.');
     else label(progress,'请求失败','Request failed');
   } finally {
     if (!complete) {
