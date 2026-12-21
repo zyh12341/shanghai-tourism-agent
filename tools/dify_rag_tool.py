@@ -265,8 +265,8 @@ class DifyRetriever:
         # A broad dining query can return only one neighbourhood. Look up a few
         # route neighbourhoods in the existing read-only catalog before auditing.
         # This uses the same data, keeps task bindings, and makes no model call.
-        if catalog and plan.constraints.duration_days:
-            from .route_context import route_focus
+        if catalog:
+            from .route_context import route_focus, areas
             nearby_groups = []
             for spec in specs:
                 if 'dining' not in spec.categories:
@@ -275,12 +275,16 @@ class DifyRetriever:
                 if not dataset or not catalog.has_dataset(dataset):
                     continue
                 binding = {'task_id':spec.id,'query_zh':spec.query_zh,'category':'dining','dataset_id':dataset}
-                for stop in route_focus(plan, good):
-                    rows = catalog.expand(stop+' '+spec.query_zh, 'dining', dataset, top_entities=2, max_blocks=1)
+                explicit = areas(spec.query_zh) if not plan.constraints.duration_days else []
+                for stop in (explicit[:2] or route_focus(plan, good)):
+                    search = stop+'店 餐厅 地址' if explicit else stop+' '+spec.query_zh
+                    rows = catalog.expand(search, 'dining', dataset, top_entities=8 if explicit else 2, max_blocks=1)
                     hits=[self._row_evidence(row,binding,datetime.now(timezone.utc).isoformat()) for row in rows
                           if matches_area(row['text'],stop) and '地址' in row['text']]
                     if area:hits=[s for s in hits if self._area_allows(s,area)]
-                    if hits:nearby_groups.append(hits[:2])
+                    if explicit:
+                        hits.sort(key=lambda s: stop not in s.content.splitlines()[0])
+                    if hits:nearby_groups.append(hits[:4 if explicit else 2])
             good = nearby_groups + good
         sources = deduplicate(good, limit=self.s.answer_max_sources, reserve_tasks=[t.id for t in specs])
         if sum(len(g) for g in good) > len(sources):

@@ -112,6 +112,8 @@ class TourismAgent:
             if own:current_metrics.reset(token)
 
     async def _events(self,request,history):
+        from agent.travel_context import scoped_history
+        history=scoped_history(request.query,history)
         yield 'status',{'stage':'classify','mode':self.s.mode,'request_id':current_metrics.get().request_id if current_metrics.get() else None}
         plan=None;parse_debug=None;parse_warnings=[];parsed_context=None
         if getattr(self.answer_service,'native_stream',False):

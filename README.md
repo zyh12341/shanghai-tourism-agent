@@ -2,15 +2,15 @@
 
 面向中英文游客的上海文旅问答与行程规划课程项目。用自然语言描述天数、预算、同行人和偏好，助手将独立需求拆为中文检索任务，按证据筛选并生成旅行建议。支持中英文混合提问、连续追问、流式输出和中断。
 
-[本轮审核与回答改进报告](docs/AGENT_REVIEW_AND_IMPROVEMENT.md) · [历史 Opus 回归报告](docs/OPUS_EVALUATION.md)
+[系统与评测](docs/EVALUATION.md) · [本地案例索引](intent_rag/README.md) · [部署说明](docs/SHARE_WEBSITE.md)
 
 ![桌面端首页](docs/home.png)
 
-[English UI](docs/english.png) · [手机页面](docs/mobile.png) · [意图案例检索](intent_rag/README.md) · [流式回答](docs/PERFORMANCE_AND_STREAMING.md) · [环境变量模板](.env.example)
+[English UI](docs/english.png) · [手机页面](docs/mobile.png) · [意图案例检索](intent_rag/README.md) · [环境变量模板](.env.example)
 
 ## 快速启动
 
-**提交包使用方法**　解压到可写目录，Windows 安装 Python 3.11 后双击 RunDemo.bat，首次运行需联网安装依赖。启动后访问 [离线聊天页](http://127.0.0.1:8010/)。正式版按下文配置。
+**Windows 一键演示**　解压到可写目录，Windows 安装 Python 3.11 后双击 RunDemo.bat，首次运行需联网安装依赖。启动后访问 [离线聊天页](http://127.0.0.1:8010/)。正式版按下文配置。
 
 推荐 Python 3.11，无需 Node 构建前端。新克隆默认运行离线演示，无需密钥。已有本地配置的用户可以用下方环境变量临时覆盖模式。
 
@@ -55,10 +55,10 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 
 - INTENT_CLASSIFIER_MODE=llm 可直接用模型解析。默认 rag_llm 先检索本地案例，模型文件缺失时降级为直接解析。检查健康接口中的 intent_examples.ready。
 - 如需本地案例检索，激活虚拟环境后安装 `python -m pip install -r requirements-intent-rag.txt`。将原始 [多语言 MiniLM](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) 放入 INTENT_EMBEDDING_PATH 指定目录，包含 model.safetensors、config.json 和 tokenizer 文件。执行 `python -m intent_rag.cli build`，再用 `python -m intent_rag.cli retrieve --query "A two-day trip in Yangpu"` 检查。默认 CPU，索引本地生成。
-- ANSWER_MODE=fast 按段审核后显示，strict 先完整审核再分段发送。REQUEST_TIMEOUT_SECONDS 控制请求预算。
+- ANSWER_MODE=fast 先审证据，再逐段检查数值和引用后显示，strict 先完整审核再分段发送。REQUEST_TIMEOUT_SECONDS 控制请求预算。
 - 正式运行时设置 APP_MODE=live、SAMPLE_ROUTES=false，在 .env 填写 DIFY_BASE_URL（含 /v1）、DIFY_DATASET_API_KEY 和 DIFY_DATASET_* 各库 ID。关闭 SAMPLE_ROUTES 再启动。健康接口只检查配置是否存在，连通性需单独测试。
 
-## 与开题对应的模块
+## 系统架构
 
 | 模块 | 实现 | 验证重点 |
 | --- | --- | --- |
@@ -96,8 +96,8 @@ GitHub Actions 运行离线测试和 JS 语法检查。Windows 安装 Chrome 和
 
 在同一对话中输入“我想在徐汇区玩个2-3天，有哪些景点和附近美食？”再说“3天左右，想打卡出名的景点”。天数区间按短版加可选延伸，追问继承尚未取消的需求。页面刷新、新建对话、30 分钟无操作或服务重启会丢失当前上下文。服务保留最多 12 条消息，意图解析读取最近 6 条。
 
-[意图与误拒答复核](docs/INTENT_CHECK.md) 说明功能探针的运行方式、分类边界和实测限制。
+明确要求“不用管之前的”会切断旧主题；“刚才那个方案改一下”会保留本轮需要的上下文。
 
 ## 分享到公网
 
-电脑和Dify运行时，双击 `ShareWebsite.bat` 即可启动HTTPS分享入口。在 `Website-Address.txt` 查看当前可分享的网址。双击 `StopSharing.bat` 关闭分享。固定域名采用免费ngrok账号，首次使用 `ConfigureNgrok.bat` 在本机完成授权。当前用户已配置登录后先启动网站，Dify与助手就绪后开放问答。未配置ngrok时手动启动仍可使用免费临时域名，详细限制见 [网站分享说明](docs/SHARE_WEBSITE.md)。
+电脑和Dify运行时，双击 `ShareWebsite.bat` 即可启动HTTPS分享入口。在 `Website-Address.txt` 查看当前可分享的网址。双击 `StopSharing.bat` 关闭分享。固定域名采用免费ngrok账号，首次使用 `ConfigureNgrok.bat` 在本机完成授权。仓库不会自动创建登录启动项。未配置ngrok时手动启动仍可使用免费临时域名，详细限制见 [网站分享说明](docs/SHARE_WEBSITE.md)。

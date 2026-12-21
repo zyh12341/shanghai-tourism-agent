@@ -4,7 +4,7 @@
 
 ## 固定网址和重启后恢复
 
-当前Windows账号已配置名为 `ShanghaiGuide AutoStart.lnk` 的登录启动项。登录Windows后，本机ngrok已授权时，后台程序先启动网站和固定隧道，再并行加载助手。Dify尚未启动或助手加载期间，页面显示等待提示并定时重试。它不会替用户启动Docker、修改Dify模型配置或要求登录Dify管理页面。Dify API能正常提供服务即可。
+项目开发机单独配置了登录启动项，克隆不会自动安装。登录Windows后，本机ngrok已授权时，后台程序先启动网站和固定隧道，再并行加载助手。Dify尚未启动或助手加载期间，页面显示等待提示并定时重试。它不会替用户启动Docker、修改Dify模型配置或要求登录Dify管理页面。Dify API能正常提供服务即可。
 
 只需首次完成以下账号准备。注册并登录 https://dashboard.ngrok.com/signup ，在控制台找到Your Authtoken。双击项目目录 `ConfigureNgrok.bat`，在本机终端粘贴Token，输入会隐藏。Token存入Git忽略的 `.cache/public/ngrok.yml`，不发到聊天、不写入代码。自动程序会在授权后启动，地址写入 `Website-Address.txt`。
 

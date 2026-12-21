@@ -10,6 +10,42 @@ FOOD = re.compile(r'附近.{0,8}好吃的|好吃的|美食|餐饮|餐厅|restaur
 DISTRICT = re.compile(r'(?:徐汇|黄浦|浦东新|静安|长宁|普陀|虹口|杨浦|闵行|宝山|嘉定|金山|松江|青浦|奉贤|崇明)区|Xuhui\b',re.I)
 
 
+_RESET = re.compile(
+    r'(?:不用管|别再管|不管|忽略|忘掉|忘记|别管|不考虑|抛开|不参考|不要参考|不用考虑)\s*(?:我说的|我们)?(?:刚才|之前|前面|先前|上面|上次|上一轮)'
+    r'|换个话题|重新开始|从头来|(?:之前|前面|刚才).*?(?:不用管|不算了|都忘掉)|另一个问题|新问题|start (?:over|fresh)|new (?:topic|question)|'
+    r'(?:ignore|forget|disregard) (?:the |our |all )?(?:previous|earlier|above|last|everything)', re.I)
+_FOLLOW = re.compile(
+    r'刚才|之前|上面|前面|上一个|原来那|那个|那里|那边|这家|那家|这里|这条|这套|上次|还是|照旧|改成|改一下|换成|再加|接着|继续|同样|'
+    r'^(?:那|再|附近|周边|改为|如果|换个|还有|顺便|就按)|'
+    r'\b(?:there|that|those|same|previous|instead|change it|what about|how about|keep|also|add)\b', re.I)
+_ANCHOR = re.compile(
+    r'上海|[\u4e00-\u9fff]{2,}(?:区|路|街|广场|公园|博物馆|古镇|地铁站|饭店|酒店|大厦|码头)|外滩|豫园|陆家嘴|东方明珠|迪士尼|'
+    r'\b(?:shanghai|the bund|yuyuan|xuhui|pudong|lujiazui|people.s square)\b', re.I)
+_REQUEST = re.compile(
+    r'推荐|安排|规划|攻略|路线|怎么玩|怎么逛|想去|想在|游玩|在哪|哪一层|第几层|哪层|怎么坐|哪个站|多少钱|几点|怎么走|怎么去|'
+    r'\b(?:plan|recommend|suggest|where|when|how|visit|itinerary)\b', re.I)
+
+
+def starts_topic(query):
+    q = query.strip()
+    if _RESET.search(q):
+        return True
+    if _FOLLOW.search(q):
+        return False
+    return bool(_ANCHOR.search(q) and _REQUEST.search(q))
+
+
+def scoped_history(query, history):
+    """Share one topic boundary across intent, retrieval, audit and writing."""
+    if starts_topic(query):
+        return []
+    for idx in range(len(history)-1, -1, -1):
+        msg = history[idx]
+        if msg['role'] == 'user' and starts_topic(msg['content']):
+            return history[idx:]
+    return history
+
+
 def day_range(query):
     m = RANGE.search(query)
     if not m:
@@ -62,7 +98,7 @@ def reconcile(result, query, previous):
 
 
 
-def align_tasks(result, query):
+def align_tasks(result, query, history=()):
     """Keep independently requested services and reconcile the label after scope filtering."""
     if result.intent == 'invalid' or not result.tasks:
         return
@@ -82,6 +118,10 @@ def align_tasks(result, query):
         result.constraints.start_location = None
         result.constraint_evidence.pop('start_location',None)
     for task in result.tasks:
+        if task.type=='dining' and re.search(r'顺便吃|吃个饭|吃顿饭|随便吃',query):
+            context = query + ' '.join(m['content'] for m in history if m['role']=='user')
+            if not re.search(r'本帮|上海菜|特色菜|当地菜|当地美食|地道|本地菜|上海美食|shanghainese',context,re.I):
+                task.query_zh=re.sub(r'(?:上海)?本帮菜|上海菜餐厅','餐厅',task.query_zh).replace('餐厅餐厅','餐厅')
         if task.type in ('itinerary','attraction') and re.search(
                 r'怎么逛|怎么玩|附近|周边|走走|漫步|散步|路线|行程|city\s*walk|explore|around|walk',query,re.I):
             task.categories = list(dict.fromkeys(['guides','attractions'] + task.categories))[:5]

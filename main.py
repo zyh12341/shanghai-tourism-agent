@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from agent.travel_context import scoped_history
 from agent.sample import DemoAgent
 from core.config import ROOT,Settings
 from core.llm_client import ServiceError
@@ -73,6 +74,8 @@ def create_app(settings=None,agent=None):
         async def work():
             async with sessions.conversation(body.user_id,body.session_id) as item:
                 history=[m.model_dump() for m in body.history] if body.history else item['turns']
+                history=scoped_history(body.query,history)
+                item['turns']=scoped_history(body.query,item['turns'])
                 async for event,data in agent.events(body,history):
                     if metrics.expired():raise ServiceError('request_timeout',504)
                     if event=='final':sessions.remember(item,body.query,data['answer'])

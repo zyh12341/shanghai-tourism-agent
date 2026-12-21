@@ -264,3 +264,45 @@ def test_numeric_repair_only_before_delivery(tmp_path):
     events=run(check())
     assert oracle.calls==['evidence_audit','generation','generation']
     assert [d['text'] for e,d in events if e=='paragraph']==['09:00开放。[S1]']
+
+
+@pytest.mark.parametrize('failure',[ServiceError('llm_stream_incomplete'),'预算9999元。[S1]'])
+def test_resume_without_stale_context(tmp_path,failure):
+    r,i,p,s,h=fixed_case('T1')
+    class Resume(Oracle):
+        async def stream(self,messages):
+            if len(self.calls)==1:
+                self.calls.append('generation')
+                yield '09:00开放。[S1]\n\n'
+                if isinstance(failure,Exception):
+                    raise failure
+                yield failure
+            else:
+                context=json.loads(messages[1]['content'])
+                assert 'user_context' not in context
+                assert len(context['continuation']['already_sent'])==1
+                yield '请按开放时间安排参观。[S1]'
+    service=StreamingAnswerService(Settings(answer_audit_path=str(tmp_path/'audit')),Resume(allow(p,s),[]),'fixture')
+    async def check():
+        return [e async for e in service.answer_events(r,i,p,s,h,[])]
+    events=run(check())
+    assert events[-1][0]=='complete'
+    answer=events[-1][1][0].answer
+    assert answer.count('09:00')==1 and '9999' not in answer and '安排参观' in answer
+
+
+def test_writing_view_prefers_explicit_area_and_preserves_requested_policy():
+    from agent.streaming_answer import focus_recommendation
+    def sample():
+        return dict(approved_tasks=[dict(type='attraction',evidence_ids=['S1']),
+                                    dict(type='dining',evidence_ids=['S2','S3'])],
+                    approved_evidence=[dict(id='S1',content='人民广场馆｜2025年取消预约。｜周一闭馆'),
+                                       dict(id='S2',content='外滩餐厅'),
+                                       dict(id='S3',content='餐厅人民广场店')])
+    ctx=sample()
+    focus_recommendation(ctx,'在人民广场附近吃饭，少走路')
+    assert [r['id'] for r in ctx['approved_evidence']]==['S1','S3']
+    assert '取消预约' not in str(ctx) and '周一闭馆' in str(ctx)
+    ctx=sample()
+    focus_recommendation(ctx,'给我一个景点和餐厅，景点需要预约吗')
+    assert '取消预约' in str(ctx) and ctx['area_pairs']==[('S1','S3',['人民广场'])]

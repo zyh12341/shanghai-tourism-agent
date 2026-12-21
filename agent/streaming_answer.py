@@ -7,7 +7,7 @@ import json
 import re
 from types import SimpleNamespace
 from core.answer_schemas import AnswerCitation, FinalAnswerResult, REFUSALS
-from tools.route_context import area_links
+from tools.route_context import area_links, areas
 from core.llm_client import ServiceError
 from core.retrieval_context import task_specs
 from core.timing import current_metrics
@@ -107,6 +107,47 @@ def factual_context(content):
     return '\n'.join(lines)
 
 
+def focus_recommendation(context, query):
+    """Narrow only the writer's copy, preserving the audited sources for verification."""
+    tasks = context['approved_tasks']
+    records = context['approved_evidence']
+    if not any(t.get('type') in ('itinerary','attraction','dining') for t in tasks):
+        return
+    if not re.search(r'预约|入馆|开放|门票|入场|政策|预订|booking|reserv|ticket|admission|entry',query,re.I):
+        for record in records:
+            # Drop isolated historical policy fields, never closures or current requirements.
+            fields = re.split(r'[｜\n]|(?<=。)',record['content'])
+            kept = [v for v in fields if not (
+                re.search(r'20\d\d年|历史公告|历史政策',v) and
+                re.search(r'取消预约|免预约|无需预约',v) and
+                not re.search(r'闭馆|暂停|除外|必须|仍需|需提前',v))]
+            if len(kept)<len(fields) and any(kept):
+                record['content']='\n'.join(kept)
+    names = areas(query)
+    if not names:
+        # Prefer evidence with a common area, without claiming a walkable distance.
+        groups = {kind: {sid for t in tasks if t.get('type') in kinds for sid in t['evidence_ids']}
+                  for kind,kinds in [('visit',('itinerary','attraction')), ('meal',('dining',))]}
+        tags = {r['id']:set(areas(r['content'][:220])) for r in records}
+        pairs = [(a,b,sorted(tags[a]&tags[b])) for a in sorted(groups['visit'])
+                 for b in sorted(groups['meal']) if a!=b and tags[a]&tags[b]]
+        if pairs:
+            context['area_pairs']=pairs[:6]
+    if len(names)!=1 or not re.search(r'附近|周边|一带|不想走|少走|near|around',query,re.I):
+        return
+    area = names[0]
+    for t in tasks:
+        if t.get('type')!='dining' or len(areas(t.get('query_zh','')))>1:
+            continue
+        local = [r['id'] for r in records if r['id'] in t['evidence_ids']
+                 and area in areas(r['content'][:220])]
+        if local:
+            t['evidence_ids']=local
+    selected = {sid for task in tasks for sid in task['evidence_ids']}
+    records[:] = [r for r in records if r['id'] in selected]
+    context['preferred_area']=area
+
+
 class StreamingAnswerService(FinalAnswerService):
     native_stream = True
 
@@ -146,6 +187,8 @@ class StreamingAnswerService(FinalAnswerService):
                     'base_hotel_source':base.id if base else None,
                     'base_hotel_address':re.search(r'地址[：:]\s*([^\n]+)',base.content)[1] if base else None
                 } for n in range(plan.constraints.duration_days)]
+        else:
+            focus_recommendation(context, request.query + ' ' + ' '.join(context['user_context']))
         instructions = prompt_text('final_answer_stream_system.md')
         if context.get('daily_requirements'):
             instructions += '\n按daily_requirements组织一套逐日方案。仅补充include标记为true的项目，每天都涵盖当天景点及获批的餐厅、住宿，住宿写来源中的完整酒店名和真实地址，可连住。每天只用该日实际相关证据；不将餐厅集中放在最后，不用大段备选方案替代漏项。缺少某日对应资料就清楚写不能确认，不编造。'
@@ -335,6 +378,7 @@ class StreamingAnswerService(FinalAnswerService):
         para_task = re.compile(r'(?P<body>.*?\[S\d+\](?:[ \t]*[。！？.!?])?)[ \t]*(?=\[task_\d)', re.S)
 
         async def produce():
+            before = len(paragraphs)
             stream = self.llm.stream(messages)
             buffer = ''
             try:
@@ -366,7 +410,7 @@ class StreamingAnswerService(FinalAnswerService):
                     item = accept(buffer.strip(), final=True)
                     if item is not None:
                         yield item
-                if not paragraphs:
+                if len(paragraphs) == before:
                     raise UnsafeParagraph('empty_generation')
             finally:
                 await stream.aclose()
@@ -380,8 +424,11 @@ class StreamingAnswerService(FinalAnswerService):
                     # Task support was established by the evidence audit.
                     # Citation spelling/placement cannot prove semantic coverage.
                     break
-                except UnsafeParagraph as error:
-                    code = str(error)
+                except (UnsafeParagraph, ServiceError) as error:
+                    code = error.code if isinstance(error, ServiceError) else str(error)
+                    if isinstance(error, ServiceError) and (not paragraphs or code not in
+                            ('llm_stream_incomplete','llm_stream_failed','llm_output_truncated')):
+                        raise
                     remaining = set(outcome.support) - covered
                     if not paragraphs and not repaired:
                         repaired = True
@@ -392,18 +439,22 @@ class StreamingAnswerService(FinalAnswerService):
                             f'使用 {intent.output_language}，不要复述错误草稿。每段自然成段并以 [S编号] 标注所依据的证据；'
                             '不编造数字、距离、时间、价格或结论，不使用代码块或任务标记。')})
                         continue
-                    if paragraphs and not continued and code in ('missing_task_output', 'empty_generation',
+                    if paragraphs and not continued and code in ('llm_stream_incomplete','llm_stream_failed','llm_output_truncated','missing_task_output', 'empty_generation',
                                                                  'missing_citation', 'unapproved_citation',
                                                                  'unsupported_number','unsupported_opening_time','unsupported_high_risk_claim'):
                         continued = True
                         debug['resume_reason'] = code
                         trace('generation', phase='continue', remaining=sorted(remaining))
-                        messages.append({'role': 'user', 'content': json.dumps({
+                        # Rebuild from the approved input, never replay a failed draft or stale constraints.
+                        context = json.loads(messages[1]['content'])
+                        context.pop('user_context', None)
+                        context['continuation'] = {
                             'already_sent': paragraphs,
                             'validation_error':code,
                             'remaining': {k: sorted(outcome.support[k]) for k in sorted(remaining or set(outcome.support))},
-                            'instruction': '只续写未发出的剩余内容，不重复已发段落。删除没有依据的具体数值、时刻或结论，仅用approved_evidence中可核实的事实完成用户需求。自然成段，可用获批[S编号]标注来源，不写任务标记。'
-                        }, ensure_ascii=False)})
+                            'instruction': '优先完成remaining对应的需求。只续写未发出的剩余内容，不重复已发段落。删除没有依据的具体数值、时刻或结论，仅用approved_evidence中可核实的事实完成用户需求。自然成段，可用获批[S编号]标注来源，不写任务标记。'
+                        }
+                        messages = [messages[0], {'role':'user','content':json.dumps(context,ensure_ascii=False)}]
                         continue
                     raise
         except (UnsafeParagraph, ServiceError) as error:
@@ -428,13 +479,15 @@ class StreamingAnswerService(FinalAnswerService):
             hints = [re.sub(r'\[?S\d+\]?', '', v).strip(' 。；;，,')[:160]
                      for v in dict.fromkeys(outcome.missing.values())]
             if intent.output_language == 'zh':
-                notice = '另外，现有资料还无法确认' + '；'.join(hints) + '。这部分请向对应场馆或商家核实。'
+                notice = '；'.join(dict.fromkeys(
+                    v if re.search(r'无法确认|暂不确定|尚不明确|暂未|无法核实', v)
+                    else v + '暂时无法确认' for v in hints)) + '。'
             else:
                 # The audit is instructed to return limitations in the requested
                 # language. Avoid displaying Chinese internal query text in English.
                 hints = [v for v in hints if not re.search(r'[\u3400-\u9fff]', v)]
                 detail = '; '.join(hints) if hints else 'the remaining requested details'
-                notice = 'I cannot confirm ' + detail + ' from the available information. Please check with the venue or business.'
+                notice = 'I cannot confirm ' + detail + ' from the available information.'
             paragraphs.append(notice)
             yield 'paragraph', {'id':len(paragraphs), 'text':'\n\n'+notice, 'task_ids':[],
                                 'source_ids':[], 'validation':'explicit_evidence_limitation'}

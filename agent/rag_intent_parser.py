@@ -155,7 +155,7 @@ class RAGIntentParser:
                 context='\n'.join([query]+[m['content'] for m in history if m.get('role')=='user'])
                 normalization_notes.extend(preserve_time_precision(result.constraints,result.constraint_evidence,context))
             reconcile(result,query,previous)
-            align_tasks(result,query)
+            align_tasks(result,query,history)
             errors=grounding_errors(result,query,history)
             if not errors:break
             if not attempt:

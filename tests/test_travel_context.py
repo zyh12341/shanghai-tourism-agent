@@ -278,3 +278,20 @@ def test_landmark_fact_mislabeled_heritage_routes_to_attractions():
                                          categories=['heritage'], request_evidence=['上海绒绣'])])
     align_tasks(she, '上海绒绣属于什么类别的非遗？')
     assert she.tasks[0].categories == ['heritage']
+
+
+def test_topic_scope_across_recommendation_revision_and_reset():
+    from agent.travel_context import scoped_history
+    def turn(q):
+        return [dict(role='user',content=q),dict(role='assistant',content='旧答案')]
+    old=turn('上海博物馆怎么预约？')+turn('上海和平饭店的龙凤厅在哪一层？坐地铁从哪个站下车方便？')
+    fresh='就半天，带爸妈，不想走太多，在人民广场附近看点有上海特色的东西，顺便吃个饭，咋安排？'
+    change='刚才那个方案改一下，下雨了，尽量都在室内，预算还是每人100元以内。'
+    reset='不用管之前的，给我推荐上海的一个景点和一个餐厅'
+    assert not scoped_history(fresh,old)
+    assert scoped_history(change,old+turn(fresh))==turn(fresh)
+    full=old+turn(fresh)+turn(change)
+    assert not scoped_history(reset,full)
+    assert not scoped_history('Forget the previous plan. Pick a sight and a restaurant.',full)
+    assert scoped_history('那附近有地铁吗？',full+turn(reset))==turn(reset)
+    assert scoped_history('What about dinner there?',full)==turn(fresh)+turn(change)
