@@ -13,6 +13,8 @@ function add(parent, tag, text = '', cls = '') {
 let en = false, statusKey = 'connecting';
 const t = (zh, english) => en ? english : zh;
 const statuses = {
+  waiting_dify:['知识库正在连接，连接后即可提问…','Connecting to the travel database…'],
+  starting_agent:['旅行助手正在启动，稍后即可提问…','Starting the travel assistant…'],
   connecting:['正在连接服务…','Connecting…'], offline:['离线演示 · 三条示例线路','Offline demo · Three routes'],
   mock:['模拟测试','Mock mode'], model:['模型未配置','Model unavailable'],
   sample:['AI 问答 · 三条示例线路','AI assistant · Three sample routes'],
@@ -85,14 +87,21 @@ render();
 async function connect() {
   try {
     const r = await fetch('/api/health',{headers:{'ngrok-skip-browser-warning':'1'}});
-    if (!r.ok) throw Error();
     const h = await r.json();
+    if (!r.ok) {
+      statusKey = ['waiting_dify','starting_agent'].includes(h.status) ? h.status : 'error';
+      ready=false;
+      $('send').disabled=true;
+      render();
+      setTimeout(connect, 10000);
+      return;
+    }
     statusKey = h.mode === 'demo' ? 'offline' : h.mode === 'mock' ? 'mock'
       : !h.llm_configured ? 'model' : h.sample_routes ? 'sample'
       : h.dify_configured && Object.values(h.datasets_configured).some(Boolean) ? 'live' : 'missing';
     ready = ['offline','mock','sample','live'].includes(statusKey);
     $('send').disabled = !ready;
-  } catch { statusKey='error'; }
+  } catch { statusKey='error'; setTimeout(connect, 15000); }
   render();
 }
 connect();
@@ -167,6 +176,11 @@ form.onsubmit = async e => {
   try {
     const response = await fetch('/api/chat/stream?reader=true',{method:'POST',signal:controller.signal,
       headers:{'Content-Type':'application/json'},body:JSON.stringify({query,user_id:user,session_id:session,output_language:$('language').value || null})});
+    if (response.status===503) {
+      ready=false;
+      connect();
+      throw Error('waiting');
+    }
     if (!response.ok) throw Error(response.status===429?'busy':'http');
     await readStream(response.body,(type,data)=>{
       const follow = document.documentElement.scrollHeight - innerHeight - scrollY < 100;
@@ -206,6 +220,7 @@ form.onsubmit = async e => {
     }
     controller = null;
     $('send').hidden = $('reset').disabled = false;
+    $('send').disabled = !ready;
     $('stop').hidden = true;
   }
 };

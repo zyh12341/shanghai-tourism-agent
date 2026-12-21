@@ -68,20 +68,35 @@ def create_public_app(backend='http://127.0.0.1:8001', *, transport=None,
             return JSONResponse({'error': 'not_found'}, status_code=404)
         return FileResponse(ROOT/'static'/name)
 
+    @app.get('/api/gateway-ready')
+    async def gateway_ready():
+        return {'gateway': 'shanghai-reader', 'mode': 'live'}
+
+    async def dependencies_ready():
+        try:
+            r = await app.state.client.get('http://localhost/console/api/ping', timeout=3)
+            return r.status_code == 200 and r.json().get('result') == 'pong'
+        except (httpx.HTTPError, ValueError):
+            return False
+
     @app.get('/api/health')
     async def health():
         try:
-            upstream = await app.state.client.get('/api/health')
+            if not await dependencies_ready():
+                return JSONResponse({'status': 'waiting_dify'}, status_code=503)
+            upstream = await app.state.client.get('/api/health', timeout=3)
             upstream.raise_for_status()
             source = upstream.json()
             keys = ('status', 'mode', 'llm_configured', 'sample_routes',
                     'dify_configured', 'datasets_configured')
             return {k: source[k] for k in keys if k in source}
         except (httpx.HTTPError, ValueError):
-            return JSONResponse({'status': 'unavailable'}, status_code=503)
+            return JSONResponse({'status': 'starting_agent'}, status_code=503)
 
     @app.post('/api/chat/stream')
     async def chat(request: Request):
+        if not await dependencies_ready():
+            return JSONResponse({'status': 'waiting_dify'}, status_code=503)
         # Avoid unbounded JSON bodies and ignore visitor-supplied user/history.
         content = bytearray()
         async for part in request.stream():

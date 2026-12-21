@@ -57,8 +57,14 @@ def spawn(args, **kwargs):
 
 def healthy(client, port):
     try:
-        r = client.get(f'http://127.0.0.1:{port}/api/health')
-        return r.json() if r.status_code == 200 else None
+        path = '/api/gateway-ready' if port == 8002 else '/api/health'
+        r = client.get(f'http://127.0.0.1:{port}{path}')
+        if r.status_code != 200:
+            return None
+        info = r.json()
+        if port == 8002 and info.get('gateway') != 'shanghai-reader':
+            return None
+        return info
     except (httpx.HTTPError, ValueError):
         return None
 
@@ -143,7 +149,6 @@ def main():
     known = None if use_ngrok else host_key(shutil.which('ssh-keyscan'), shutil.which('ssh-keygen'))
     try:
         with httpx.Client(timeout=3, trust_env=False) as client:
-            ensure_server(client, 'main', 8001)
             ensure_server(client, 'public_web', 8002)
     except BaseException:
         shutting_down.set()
@@ -152,10 +157,12 @@ def main():
     def watch_servers():
         # Recover an Agent/gateway crash without rotating or restarting ngrok.
         with httpx.Client(timeout=3, trust_env=False) as client:
-            while not shutting_down.wait(15):
+            while not shutting_down.is_set():
                 if stop_file.exists():
                     return
-                for module, port in (('main', 8001), ('public_web', 8002)):
+                for module, port in (('public_web', 8002), ('main', 8001)):
+                    if shutting_down.is_set() or stop_file.exists():
+                        return
                     if healthy(client, port):
                         continue
                     try:
@@ -163,6 +170,7 @@ def main():
                         ensure_server(client, module, port)
                     except Exception:
                         print(f'Local {module} is not ready; retrying shortly', flush=True)
+                shutting_down.wait(15)
     threading.Thread(target=watch_servers, daemon=True).start()
     print('Public gateway ready. Connecting HTTPS tunnel...', flush=True)
     command = [ssh, '-F', 'none', '-T', '-o', 'BatchMode=yes',

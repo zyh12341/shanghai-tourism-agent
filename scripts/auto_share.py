@@ -33,15 +33,16 @@ def main():
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             return
-    print('Automatic sharing enabled. Waiting for Dify and ngrok authorization.', flush=True)
+    print('Automatic sharing enabled. Waiting for ngrok authorization.', flush=True)
     # On a new Windows sign-in, resume normal operation. StopSharing.bat still
     # suppresses restarts for the rest of that sign-in session.
     (CACHE/'stop').unlink(missing_ok=True)
     with httpx.Client(timeout=3, trust_env=False) as client:
         while True:
-            if (CACHE/'stop').exists() or not (CACHE/'ngrok.yml').exists() or not dify_ready(client):
+            if (CACHE/'stop').exists() or not (CACHE/'ngrok.yml').exists():
                 time.sleep(5)
                 continue
+            print('Dify ready at launch:', dify_ready(client), flush=True)
             worker = subprocess.Popen([sys.executable, '-u', str(ROOT/'scripts/share_site.py'), '--ngrok'],
                 cwd=ROOT, stdout=log, stderr=log,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

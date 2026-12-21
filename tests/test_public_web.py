@@ -10,6 +10,8 @@ def test_public_stream_hides_diagnostics_and_isolates_visitors():
     seen = []
 
     async def backend(request):
+        if request.url.path == '/console/api/ping':
+            return httpx.Response(200, json={'result':'pong'})
         if request.url.path == '/api/health':
             return httpx.Response(200, json={'status': 'ok', 'mode': 'live',
                 'models': {'generation': 'private'}, 'build_id': 'private',
@@ -47,6 +49,8 @@ def test_public_stream_hides_diagnostics_and_isolates_visitors():
 
 def test_public_limits_and_bad_requests():
     async def backend(request):
+        if request.url.path == '/console/api/ping':
+            return httpx.Response(200, json={'result':'pong'})
         return httpx.Response(200, text='event: done\ndata: {"status":"refuse"}\n\n')
 
     async def run():
@@ -61,4 +65,26 @@ def test_public_limits_and_bad_requests():
                 assert (await a.post('/api/chat/stream', json={'query': 'test'})).status_code == 200
                 a.cookies.clear()
                 assert (await a.post('/api/chat/stream', json={'query': 'test'})).status_code == 429
+    asyncio.run(run())
+
+
+def test_page_available_during_cold_start():
+    async def run():
+        state = {'dify': False, 'agent': False}
+        def backend(request):
+            if request.url.path == '/console/api/ping':
+                return httpx.Response(200 if state['dify'] else 502, json={'result':'pong'})
+            if not state['agent']:
+                raise httpx.ConnectError('initializing')
+            return httpx.Response(200, json={'status':'ok','mode':'live'})
+        app = create_public_app(transport=httpx.MockTransport(backend))
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='https://test') as client:
+                assert (await client.get('/')).status_code == 200
+                assert (await client.get('/api/health')).json()['status'] == 'waiting_dify'
+                assert (await client.post('/api/chat/stream', json={'query':'test'})).status_code == 503
+                state['dify'] = True
+                assert (await client.get('/api/health')).json()['status'] == 'starting_agent'
+                state['agent'] = True
+                assert (await client.get('/api/health')).json()['status'] == 'ok'
     asyncio.run(run())

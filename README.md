@@ -100,4 +100,4 @@ GitHub Actions 运行离线测试和 JS 语法检查。Windows 安装 Chrome 和
 
 ## 分享到公网
 
-电脑和Dify运行时，双击 `ShareWebsite.bat` 即可启动HTTPS分享入口。在 `Website-Address.txt` 查看当前可分享的网址。双击 `StopSharing.bat` 关闭分享。固定域名采用免费ngrok账号，首次使用 `ConfigureNgrok.bat` 在本机完成授权。当前用户已配置登录后等待Dify就绪并自动启动网站。未配置ngrok时手动启动仍可使用免费临时域名，详细限制见 [网站分享说明](docs/SHARE_WEBSITE.md)。
+电脑和Dify运行时，双击 `ShareWebsite.bat` 即可启动HTTPS分享入口。在 `Website-Address.txt` 查看当前可分享的网址。双击 `StopSharing.bat` 关闭分享。固定域名采用免费ngrok账号，首次使用 `ConfigureNgrok.bat` 在本机完成授权。当前用户已配置登录后先启动网站，Dify与助手就绪后开放问答。未配置ngrok时手动启动仍可使用免费临时域名，详细限制见 [网站分享说明](docs/SHARE_WEBSITE.md)。
