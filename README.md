@@ -69,7 +69,7 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 
 例如“上海三天，带娃别太赶”属于单项攻略需求。加上“另外推荐一家酒店”后，应为住宿建立独立任务。案例检索只辅助理解问题，旅游事实来自资料检索。项目不处理酒店交易或实时导航。机器复核案例不作为人工测试金标准。
 
-## 接口与测试
+## 问答接口
 
 [交互式接口文档](http://127.0.0.1:8001/docs) 提供请求字段说明。GET /api/health 查看状态，POST /api/chat 返回 JSON，POST /api/chat/stream 返回 SSE。两种问答请求共用以下格式。
 
@@ -79,14 +79,11 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 
 省略 output_language 自动跟随问题。网页使用 POST /api/chat/stream?reader=true，仅呈现正文。默认接口仍返回引用供开发核验。组合行程支持按攻略地点补查餐饮，地名匹配不代表已核实步行距离或实时路况。流式客户端按 status、sources、paragraph 或 delta、final 更新，忽略标记 alias_of=paragraph 的重复 delta。遇到 interrupted 或 error 保留已显示部分。会话仅保存在进程内，最多保留 12 条消息，空闲 30 分钟过期。默认仅在本机演示。
 
-```sh
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-```
+## 验证与数据边界
 
-GitHub Actions 运行离线测试和 JS 语法检查。Windows 安装 Chrome 和 Node 22+ 后，启动离线演示，另开终端运行 `node scripts/check_frontend_stream.cjs --demo` 检查桌面和手机交互并更新截图。真实模型脚本不在 CI 自动运行。
+离线模式可输入“杨浦区两日游路线怎么安排？”验证页面与接口。正式模式需要自行提供已授权的模型、知识库 ID 和密钥。餐饮与住宿可共用一个库。文旅知识库、训练权重、开发测试脚本、API 凭据及用户日志不随仓库发布。历史指标与评价口径见[系统评测](docs/EVALUATION.md)。
 
-本地 Dify 已验证 5 个知识库、6 次直接召回和杨浦两日游端到端问答。餐饮和酒店共库时 DINING、HOTELS 填相同 ID，HERITAGE 填非遗库 ID。尚未完成全库相关性评测及开题中的检索对照实验。训练资料、旧检查点、运行日志、个人密钥和本地审计报告均不随仓库发布。
+本地意图案例仅用于识别问法。文旅事实来自景点、攻略、非遗、交通和餐饮酒店五个知识库。需要按线路编号精确匹配时，可用 `python -m scripts.build_transit 交通详情.txt` 从自己的交通导出文件生成本地缓存。
 
 ## 联网辅助推荐与追问
 
@@ -100,4 +97,4 @@ GitHub Actions 运行离线测试和 JS 语法检查。Windows 安装 Chrome 和
 
 ## 分享到公网
 
-电脑和Dify运行时，双击 `ShareWebsite.bat` 即可启动HTTPS分享入口。在 `Website-Address.txt` 查看当前可分享的网址。双击 `StopSharing.bat` 关闭分享。固定域名采用免费ngrok账号，首次使用 `ConfigureNgrok.bat` 在本机完成授权。仓库不会自动创建登录启动项。未配置ngrok时手动启动仍可使用免费临时域名，详细限制见 [网站分享说明](docs/SHARE_WEBSITE.md)。
+本地网站需要电脑和 Dify 持续运行。GitHub 仓库可独立访问。需要在线演示时，双击 `ShareWebsite.bat` 即可启动HTTPS分享入口。在 `Website-Address.txt` 查看当前可分享的网址。双击 `StopSharing.bat` 关闭分享。固定域名采用免费ngrok账号，首次使用 `ConfigureNgrok.bat` 在本机完成授权。仓库不会自动创建登录启动项。未配置ngrok时手动启动仍可使用免费临时域名，详细限制见 [网站分享说明](docs/SHARE_WEBSITE.md)。

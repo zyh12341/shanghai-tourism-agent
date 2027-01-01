@@ -28,3 +28,4 @@ scripts/configure_new_provider.py
 scripts/probe_reasoning_compat.py
 tools/tidy_nlp.ps1
 docs/MIGRATION_REPORT.md
+/tests/

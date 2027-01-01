@@ -46,8 +46,4 @@ ngrok子进程使用独立环境，清除启动器继承的HTTP_PROXY、HTTPS_PR
 
 ## 验证与排查
 
-自动化网关测试为 `python -m pytest tests/test_public_web.py -q`。
-
-公网真实问答检查为 `python scripts/verify_public_site.py`，会调用现有模型和Dify，使用当前最新地址并保存 `reports/PUBLIC_WEBSITE_SMOKE.json`。该脚本包含中文、英文、多轮追问及域外拒答检查。
-
 本机运行日志保存在 `.cache/public/`。`share.out.log`记录公网地址，`share.err.log`记录启动错误，`public_web.log`记录网关启动状态，`tunnel.log`记录穿透连接与免费服务限速提示。上述缓存、实际公网地址、密钥均不会提交到Git。
